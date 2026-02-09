@@ -321,17 +321,34 @@
       </div>
 
       <div class="panel">
-        <div class="panel-title">Position (FEN)</div>
-        <textarea id="fen" class="fen" readonly></textarea>
-        <div class="row">
-          <button id="copyFenBtn" class="btn btn-ghost" type="button">Copy FEN</button>
-          <button id="loadFenBtn" class="btn btn-ghost" type="button">Load FEN</button>
-        </div>
-      </div>
+        <div class="panel-title">Host / Join</div>
 
-      <!-- ✅ NEW: Session share-link panel -->
-      <div class="panel">
-        <div class="panel-title">Session</div>
+        <div class="row">
+          <button id="hostBtn" class="btn" type="button">Host (generate hash)</button>
+          <button id="copyHostHashBtn" class="btn btn-ghost" type="button">Copy host hash</button>
+        </div>
+
+        <label class="field">
+          <span>Host hash (guid)</span>
+          <input id="hostHash" class="input" readonly value="" />
+        </label>
+
+        <hr style="border:none;border-top:1px solid rgba(255,255,255,0.10);margin:12px 0;"/>
+
+        <label class="field">
+          <span>Join hash</span>
+          <input id="joinHash" class="input" placeholder="Paste guid here…" value="" />
+        </label>
+
+        <div class="row">
+          <button id="joinBtn" class="btn" type="button">Join</button>
+          <button id="copyJoinHashBtn" class="btn btn-ghost" type="button">Copy join hash</button>
+        </div>
+
+        <div class="small" style="margin-top:8px;">
+          Shareable link format:
+          <code>genesisl1.com/chess.html?guid=&lt;hash&gt;</code>
+        </div>
 
         <label class="field">
           <span>Share link</span>
@@ -339,14 +356,17 @@
         </label>
 
         <div class="row">
-          <button id="copyShareLinkBtn" class="btn btn-ghost" type="button">Copy link</button>
-          <button id="clearGuidBtn" class="btn btn-ghost" type="button">Clear link</button>
+          <button id="copyShareLinkBtn" class="btn btn-ghost" type="button">Copy share link</button>
         </div>
+      </div>
 
-        <div class="small" style="margin-top:8px;">
-          Format: <code>genesisl1.com/chess.html?guid=&lt;hash&gt;</code>
-          <br/>
-          Tip: your Host/Join code can call <code>window.GENESIS_SESSION.setGuid(hash)</code>.
+
+      <div class="panel">
+        <div class="panel-title">Position (FEN)</div>
+        <textarea id="fen" class="fen" readonly></textarea>
+        <div class="row">
+          <button id="copyFenBtn" class="btn btn-ghost" type="button">Copy FEN</button>
+          <button id="loadFenBtn" class="btn btn-ghost" type="button">Load FEN</button>
         </div>
       </div>
 
@@ -569,6 +589,19 @@
   const pastePgnBtn = document.getElementById('pastePgnBtn');
   const downloadPgnBtn = document.getElementById('downloadPgnBtn');
 
+  // --- Host / Join DOM ---
+  const hostBtn = document.getElementById('hostBtn');
+  const joinBtn = document.getElementById('joinBtn');
+  const hostHashEl = document.getElementById('hostHash');
+  const joinHashEl = document.getElementById('joinHash');
+  const copyHostHashBtn = document.getElementById('copyHostHashBtn');
+  const copyJoinHashBtn = document.getElementById('copyJoinHashBtn');
+
+  // --- Share link DOM ---
+  const shareLinkEl = document.getElementById('shareLink');
+  const copyShareLinkBtn = document.getElementById('copyShareLinkBtn');
+  const clearGuidBtn = document.getElementById('clearGuidBtn');
+
   const rpcUrlEl = document.getElementById('rpcUrl');
   const contractAddrEl = document.getElementById('contractAddr');
   const connectBtn = document.getElementById('connectBtn');
@@ -620,11 +653,6 @@
   const dbgHideBtn = document.getElementById('dbgHide');
   const dbgStateEl = document.getElementById('dbgState');
   const dbgConnEl = document.getElementById('dbgConn');
-
-  // ✅ NEW: Session link DOM
-  const shareLinkEl = document.getElementById('shareLink');
-  const copyShareLinkBtn = document.getElementById('copyShareLinkBtn');
-  const clearGuidBtn = document.getElementById('clearGuidBtn');
 
   // --- Game ---
   const game = new Chess();
@@ -701,6 +729,68 @@
     return ok;
   }
 
+  // ==========================================================
+  // ✅ GUID deep-link helpers (?guid=...)
+  // ==========================================================
+  function getGuidFromUrl(){
+    const u = new URL(location.href);
+    const g = (u.searchParams.get('guid') || '').trim();
+    return g || null;
+  }
+
+  function setGuidInUrl(guid){
+    const g = String(guid || '').trim();
+    if(!g){ showToast("Missing guid", "warn"); return false; }
+    const u = new URL(location.href);
+    u.searchParams.set('guid', g);
+    history.replaceState({}, '', u.toString());
+    return true;
+  }
+
+  function base64urlFromBytes(bytes){
+    let bin = "";
+    for(let i=0;i<bytes.length;i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+
+  function generateGuid(lenBytes=16){
+    const buf = new Uint8Array(lenBytes);
+    if(window.crypto?.getRandomValues) crypto.getRandomValues(buf);
+    else for(let i=0;i<buf.length;i++) buf[i] = (Math.random()*256)|0;
+    return base64urlFromBytes(buf);
+  }
+
+  function makeShareLink(guid){
+    const u = new URL(location.href);
+    u.searchParams.set('guid', guid);
+    return u.toString();
+  }
+
+  function updateShareLinkUI(guid){
+    if(!shareLinkEl) return;
+    shareLinkEl.value = guid ? makeShareLink(guid) : "";
+  }
+
+  function emitSessionEvent(type, guid){
+    window.dispatchEvent(new CustomEvent('genesis:session', { detail:{ type, guid } }));
+    dock(`🔗 session event: ${type} guid=${guid}`);
+  }
+
+  function clearGuidInUrl(){
+    const u = new URL(location.href);
+    u.searchParams.delete('guid');
+    history.replaceState({}, '', u.toString());
+    updateShareLinkUI(null);
+  }
+  
+  clearGuidBtn?.addEventListener('click', ()=>{
+    clearGuidInUrl();
+    if (hostHashEl) hostHashEl.value = "";
+    if (joinHashEl) joinHashEl.value = "";
+    showToast("Link cleared", "ok");
+    dock("🔗 guid cleared from URL");
+  });
+
   function downloadText(filename, text) {
     const blob = new Blob([String(text)], { type:'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
@@ -709,79 +799,10 @@
     setTimeout(()=>URL.revokeObjectURL(url), 1000);
   }
 
-  // ==========================================================
-  // ✅ NEW: Deep-link session GUID (?guid=...)
-  // ==========================================================
-  function _safeGuidString(x){
-    // Adjust to your hash rules if you want stricter validation
-    const s = String(x || "").trim();
-    if(!s) return null;
-    if(s.length > 256) return null;
-    return s;
-  }
-
-  function getGuidFromUrl(){
-    try{
-      const u = new URL(location.href);
-      const g = u.searchParams.get('guid');
-      return _safeGuidString(g);
-    }catch(_){
-      return null;
-    }
-  }
-
-  function buildSessionLink(guid){
-    // Works for localhost + prod. If you ALWAYS want genesisl1.com, replace origin+pathname accordingly.
-    const u = new URL(location.origin + location.pathname);
-    u.searchParams.set('guid', String(guid));
-    return u.toString();
-  }
-
-  function updateShareLinkUI(guid){
-    if(!shareLinkEl) return;
-    const g = _safeGuidString(guid);
-    shareLinkEl.value = g ? buildSessionLink(g) : "";
-  }
-
-  function setGuidInUrl(guid){
-    const g = _safeGuidString(guid);
-    if(!g){ showToast("Invalid guid", "warn"); return false; }
-    const u = new URL(location.href);
-    u.searchParams.set('guid', g);
-    history.replaceState(null, "", u.toString());
-    updateShareLinkUI(g);
-    return true;
-  }
-
-  function clearGuidInUrl(){
-    const u = new URL(location.href);
-    u.searchParams.delete('guid');
-    history.replaceState(null, "", u.toString());
-    updateShareLinkUI(null);
-  }
-
-  // Expose a tiny API so your existing Host/Join logic can call it:
-  // - after Host creates hash: window.GENESIS_SESSION.setGuid(hash)
-  // - when Join wants guid:   window.GENESIS_SESSION.getGuid()
-  window.GENESIS_SESSION = {
-    getGuid: () => getGuidFromUrl(),
-    setGuid: (guid) => setGuidInUrl(guid),
-    clearGuid: () => clearGuidInUrl(),
-    buildLink: (guid) => buildSessionLink(guid),
-    updateUI: (guid) => updateShareLinkUI(guid)
-  };
-
   if(copyShareLinkBtn){
     copyShareLinkBtn.addEventListener('click', async ()=>{
       if(!shareLinkEl.value){ showToast("No link yet", "warn"); return; }
       await copyText(shareLinkEl.value);
-    });
-  }
-  if(clearGuidBtn){
-    clearGuidBtn.addEventListener('click', ()=>{
-      clearGuidInUrl();
-      showToast("Link cleared", "ok");
-      dock("🔗 guid cleared from URL");
     });
   }
 
@@ -795,6 +816,7 @@
     // joinHashInput.value = _incomingGuid;
     // joinBtn.click();
   }
+
 
   // ---------------------------
   // Chess clocks (FIDE 90+30, start on first move)
@@ -2546,6 +2568,47 @@
   copyPgnBtn.addEventListener('click', ()=>copyText(game.pgn()));
   pastePgnBtn.addEventListener('click', ()=>openPgnModal());
 
+  // ==========================================================
+  // ✅ Host / Join / Share actions
+  // ==========================================================
+  hostBtn?.addEventListener('click', ()=>{
+    const guid = generateGuid(16);
+    hostHashEl.value = guid;
+    joinHashEl.value = guid; // convenience
+    setGuidInUrl(guid);
+    updateShareLinkUI(guid);
+    showToast("Host hash generated", "ok");
+    emitSessionEvent("host", guid);
+  });
+
+  joinBtn?.addEventListener('click', ()=>{
+    const guid = (joinHashEl.value || "").trim();
+    if(!guid){ showToast("Paste a join hash first", "warn"); return; }
+    hostHashEl.value = guid;
+    setGuidInUrl(guid);
+    updateShareLinkUI(guid);
+    showToast("Join requested", "ok");
+    emitSessionEvent("join", guid);
+  });
+
+  copyHostHashBtn?.addEventListener('click', ()=>{
+    const g = (hostHashEl.value || "").trim();
+    if(!g){ showToast("No host hash yet", "warn"); return; }
+    copyText(g);
+  });
+
+  copyJoinHashBtn?.addEventListener('click', ()=>{
+    const g = (joinHashEl.value || "").trim();
+    if(!g){ showToast("No join hash", "warn"); return; }
+    copyText(g);
+  });
+
+  copyShareLinkBtn?.addEventListener('click', ()=>{
+    const g = (hostHashEl.value || joinHashEl.value || "").trim();
+    if(!g){ showToast("No guid yet", "warn"); return; }
+    copyText(makeShareLink(g));
+  });
+
   downloadPgnBtn.addEventListener('click', ()=>{
     const stamp = new Date().toISOString().replace(/[:.]/g,'-');
     downloadText(`game-${stamp}.pgn`, game.pgn());
@@ -2665,6 +2728,16 @@
   buildBoard();
   renderAll();
   updateModeInfo();
+  // ✅ Pre-fill from ?guid=... if present
+  const g0 = getGuidFromUrl();
+  if(g0){
+    if(hostHashEl) hostHashEl.value = g0;
+    if(joinHashEl) joinHashEl.value = g0;
+    updateShareLinkUI(g0);
+    dock(`🔗 loaded guid from URL: ${g0}`);
+  } else {
+    updateShareLinkUI("");
+  }
   setDockState("idle");
   setDockConn("not connected");
   dock("✅ UI ready");
