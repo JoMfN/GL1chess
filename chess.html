@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>GenesisL1 Onchain Chess CNN model + 1,2 ply search (v10 mate‑safe + FIDE 90+30)</title>
+  <title>GenesisL1 Onchain Chess CNN model + 1,2 ply search (v10 mate-safe + FIDE 90+30)</title>
   <style>
     [hidden]{display:none!important;}
     :root{
@@ -263,7 +263,7 @@
 <div class="app">
   <header class="header">
     <div>
-      <div class="brand">GenesisL1 Onchain Chess CNN model + 1,2 ply search (v10 mate‑safe + FIDE 90+30)</div>
+      <div class="brand">GenesisL1 Onchain Chess CNN model + 1,2 ply search (v10 mate-safe + FIDE 90+30)</div>
       <div id="status" class="status">Loading…</div>
     </div>
     <div class="actions">
@@ -300,7 +300,7 @@
 
       <div id="board" class="board" role="application" aria-label="Chessboard"></div>
       <div class="hint">
-        Drag & drop only lands on legal squares. Search mode: <code>inferTopK</code> + offchain fast-score + onchain <code>inferBest</code> refinement (and optional 2‑ply).
+        Drag & drop only lands on legal squares. Search mode: <code>inferTopK</code> + offchain fast-score + onchain <code>inferBest</code> refinement (and optional 2-ply).
       </div>
     </section>
 
@@ -326,6 +326,27 @@
         <div class="row">
           <button id="copyFenBtn" class="btn btn-ghost" type="button">Copy FEN</button>
           <button id="loadFenBtn" class="btn btn-ghost" type="button">Load FEN</button>
+        </div>
+      </div>
+
+      <!-- ✅ NEW: Session share-link panel -->
+      <div class="panel">
+        <div class="panel-title">Session</div>
+
+        <label class="field">
+          <span>Share link</span>
+          <input id="shareLink" class="input" readonly value="" />
+        </label>
+
+        <div class="row">
+          <button id="copyShareLinkBtn" class="btn btn-ghost" type="button">Copy link</button>
+          <button id="clearGuidBtn" class="btn btn-ghost" type="button">Clear link</button>
+        </div>
+
+        <div class="small" style="margin-top:8px;">
+          Format: <code>genesisl1.com/chess.html?guid=&lt;hash&gt;</code>
+          <br/>
+          Tip: your Host/Join code can call <code>window.GENESIS_SESSION.setGuid(hash)</code>.
         </div>
       </div>
 
@@ -363,9 +384,9 @@
           <label class="field" style="flex:1;margin-top:0;">
             <span>Search mode</span>
             <select id="searchMode" class="input">
-              <option value="1ply">1‑ply (split refine)</option>
-              <option value="1plyWide" selected>1‑ply widened (refine all)</option>
-              <option value="2ply">2‑ply (my→opp→my)</option>
+              <option value="1ply">1-ply (split refine)</option>
+              <option value="1plyWide" selected>1-ply widened (refine all)</option>
+              <option value="2ply">2-ply (my→opp→my)</option>
             </select>
           </label>
         </div>
@@ -379,7 +400,7 @@
 
         <div class="row">
           <label class="field" style="flex:1;margin-top:0;">
-            <span>Top‑K (1..32)</span>
+            <span>Top-K (1..32)</span>
             <input id="topK" class="input" value="32" />
           </label>
           <label class="field" style="flex:1;margin-top:0;">
@@ -399,7 +420,6 @@
           </label>
         </div>
 
-        <!-- Randomness controls intentionally hidden (variety handled by a tiny opening-book on Black's first move only) -->
         <div class="row" hidden>
           <label class="field" style="flex:1;margin-top:0;">
             <span>Opening variety plies</span>
@@ -418,7 +438,7 @@
 
         <div class="small" style="margin-top:8px;">
           Uses only <code>inferTopK</code> + <code>inferBest</code> (no <code>inferBest1Ply</code>). Modes change how many <code>inferBest</code> calls are made.
-          <br/>This UI also guarantees mate‑in‑1 is always played (pure chess.js detection, no extra RPC calls).
+          <br/>This UI also guarantees mate-in-1 is always played (pure chess.js detection, no extra RPC calls).
         </div>
       </div>
     </aside>
@@ -480,36 +500,21 @@
   const PIECE_NAME = { p:'pawn', n:'knight', b:'bishop', r:'rook', q:'queen', k:'king' };
   const PIECE_VALUE = { p:100, n:320, b:330, r:500, q:900, k:20000 };
 
-  // Candidate priority tuning (force big captures into consideration)
   const CAP_PRI_SCALE = 100000;
   const CHECK_PRI_BONUS = 300000;
 
-  // Mirror contract scales used for fastScore
   const MY_CAP_SCALE  = 64;
   const OPP_CAP_SCALE = 48;
 
-  // Extra material sanity: discourage "hang more than you win" unless giving check/mate
-  const HANG_PEN_MINOR = 16;  // per (oppCapMax - myCap) for minor-or-less hangs
-  const HANG_PEN_ROOK  = 32;  // for rook-level hangs
-  const HANG_PEN_QUEEN = 64;  // for queen-level hangs
+  const HANG_PEN_MINOR = 16;
+  const HANG_PEN_ROOK  = 32;
+  const HANG_PEN_QUEEN = 64;
 
-  // 2‑ply scoring: score2 = fastScore - oppPenalty + MY2_BONUS_SCALE*max(0,my2Logit)
   const MY2_BONUS_SCALE = 0.65;
+  const OPP_CAPTURE_OVERRIDE_AT = 500;
 
-  // If opponent can win big material immediately, assume they will (for 2‑ply line simulation realism)
-  const OPP_CAPTURE_OVERRIDE_AT = 500; // rook+ (500) or queen (900)
-
-  // Limit parallel RPC calls to avoid throttling
   const MAX_PAR_CALLS = 4;
-
-  // Terminal scoring (UI-side). Must dominate logits/material heuristics.
   const MATE_SCORE = 1e12;
-
-  // Opening book (Black's first move only): classic replies with hidden variety at ply 1 only.
-  // Opening book:
-  // - OPTIONAL: White's first move from the *initial* position (ply 0)
-  // - Black's first reply to White's first move (ply 1)
-  // Variety is ONLY from these book picks; engine search afterwards stays deterministic.
 
   const OPENING_BOOK_WHITE = [
     { uci: 'e2e4', w: 38, name: "King's Pawn (1.e4)" },
@@ -521,7 +526,6 @@
     { uci: 'b2b3', w:  2, name: "Larsen (1.b3)" },
     { uci: 'f2f4', w:  2, name: "Bird (1.f4)" },
 
-    // Offbeat (low weight, but adds a lot of variety)
     { uci: 'c2c3', w: 1, name: "Saragossa (1.c3)" },
     { uci: 'e2e3', w: 1, name: "Van 't Kruijs (1.e3)" },
     { uci: 'd2d3', w: 1, name: "Mieses (1.d3)" },
@@ -536,257 +540,16 @@
     { uci: 'b1a3', w: 1, name: "Na3 (1.Na3)" },
   ];
 
-  // Keys are White's FIRST MOVE SAN from chess.js (e4, d4, c4, Nf3, etc.)
-  const OPENING_BOOK_BLACK = {
-    // --- Core mainstream first moves ---
-    "e4": [
-      { uci: 'e7e5', w: 30, name: "Open Game (…e5)" },
-      { uci: 'c7c5', w: 26, name: "Sicilian (…c5)" },
-      { uci: 'e7e6', w: 12, name: "French (…e6)" },
-      { uci: 'c7c6', w: 10, name: "Caro‑Kann (…c6)" },
-      { uci: 'd7d5', w:  9, name: "Scandinavian (…d5)" },
-      { uci: 'd7d6', w:  6, name: "Pirc/Modern (…d6)" },
-      { uci: 'g7g6', w:  4, name: "Modern (…g6)" },
-      { uci: 'g8f6', w:  4, name: "Alekhine (…Nf6)" },
-      { uci: 'b8c6', w:  2, name: "Nimzowitsch (…Nc6)" },
-      { uci: 'b7b6', w:  2, name: "Owen's (…b6)" },
-      { uci: 'f7f5', w:  1, name: "Fred / Duras (…f5)" },
-      { uci: 'a7a6', w:  1, name: "St. George (…a6)" },
-      { uci: 'g7g5', w:  1, name: "Borg (…g5)" },
-    ],
-
-    "d4": [
-      { uci: 'd7d5', w: 28, name: "…d5 (QG / Slav / QGD family)" },
-      { uci: 'g8f6', w: 22, name: "…Nf6 (Indian family)" },
-      { uci: 'e7e6', w: 14, name: "…e6 (QGD / Nimzo setups)" },
-      { uci: 'g7g6', w: 12, name: "…g6 (KID / Grünfeld setups)" },
-      { uci: 'f7f5', w: 10, name: "Dutch (…f5)" },
-      { uci: 'c7c5', w: 10, name: "Benoni / Benko setups (…c5)" },
-      { uci: 'c7c6', w:  6, name: "Slav (…c6)" },
-      { uci: 'd7d6', w:  4, name: "Old Indian (…d6)" },
-      { uci: 'b7b6', w:  4, name: "English Defense (…b6)" },
-      { uci: 'b8c6', w:  2, name: "Queen's Knight (…Nc6)" },
-      { uci: 'a7a6', w:  1, name: "…a6 (offbeat)" },
-    ],
-
-    "c4": [
-      { uci: 'e7e5', w: 24, name: "Reverse Sicilian (…e5)" },
-      { uci: 'g8f6', w: 22, name: "…Nf6" },
-      { uci: 'c7c5', w: 16, name: "Symmetrical (…c5)" },
-      { uci: 'e7e6', w: 14, name: "…e6" },
-      { uci: 'g7g6', w: 10, name: "…g6" },
-      { uci: 'c7c6', w:  6, name: "Anglo‑Slav (…c6)" },
-      { uci: 'd7d5', w:  6, name: "…d5" },
-      { uci: 'b7b6', w:  6, name: "…b6" },
-      { uci: 'f7f5', w:  2, name: "…f5 (offbeat)" },
-      { uci: 'b8c6', w:  2, name: "…Nc6" },
-      { uci: 'a7a6', w:  1, name: "…a6 (offbeat)" },
-    ],
-
-    "Nf3": [
-      { uci: 'd7d5', w: 22, name: "…d5" },
-      { uci: 'g8f6', w: 22, name: "…Nf6" },
-      { uci: 'c7c5', w: 16, name: "…c5" },
-      { uci: 'e7e6', w: 12, name: "…e6" },
-      { uci: 'g7g6', w: 10, name: "…g6" },
-      { uci: 'b8c6', w:  8, name: "…Nc6" },
-      { uci: 'c7c6', w:  5, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-      { uci: 'f7f5', w:  2, name: "…f5 (offbeat)" },
-      { uci: 'a7a6', w:  1, name: "…a6 (offbeat)" },
-    ],
-
-    // --- Common “second-tier” first moves ---
-    "Nc3": [
-      { uci: 'd7d5', w: 22, name: "…d5" },
-      { uci: 'g8f6', w: 20, name: "…Nf6" },
-      { uci: 'e7e5', w: 16, name: "…e5" },
-      { uci: 'c7c5', w: 14, name: "…c5" },
-      { uci: 'g7g6', w: 10, name: "…g6" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-      { uci: 'b8c6', w:  3, name: "…Nc6" },
-    ],
-
-    "g3": [
-      { uci: 'd7d5', w: 24, name: "…d5" },
-      { uci: 'g8f6', w: 20, name: "…Nf6" },
-      { uci: 'e7e5', w: 18, name: "…e5" },
-      { uci: 'c7c5', w: 12, name: "…c5" },
-      { uci: 'g7g6', w: 10, name: "…g6" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-      { uci: 'c7c6', w:  4, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-    ],
-
-    "b3": [
-      { uci: 'e7e5', w: 22, name: "…e5" },
-      { uci: 'd7d5', w: 20, name: "…d5" },
-      { uci: 'g8f6', w: 16, name: "…Nf6" },
-      { uci: 'c7c5', w: 12, name: "…c5" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-      { uci: 'g7g6', w:  6, name: "…g6" },
-      { uci: 'b8c6', w:  4, name: "…Nc6" },
-      { uci: 'b7b6', w:  3, name: "…b6" },
-      { uci: 'c7c6', w:  3, name: "…c6" },
-    ],
-
-    "f4": [
-      { uci: 'd7d5', w: 24, name: "Bird: …d5" },
-      { uci: 'e7e5', w: 22, name: "From's Gambit (…e5)" },
-      { uci: 'g8f6', w: 16, name: "…Nf6" },
-      { uci: 'c7c5', w: 10, name: "…c5" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-      { uci: 'f7f5', w:  4, name: "…f5 (symmetry)" },
-      { uci: 'c7c6', w:  4, name: "…c6" },
-    ],
-
-    "b4": [
-      { uci: 'e7e5', w: 26, name: "Sokolsky: …e5" },
-      { uci: 'd7d5', w: 20, name: "…d5" },
-      { uci: 'g8f6', w: 14, name: "…Nf6" },
-      { uci: 'c7c5', w: 10, name: "…c5" },
-      { uci: 'a7a5', w:  8, name: "…a5 (immediate challenge)" },
-      { uci: 'b7b5', w:  6, name: "…b5 (symmetry)" },
-      { uci: 'e7e6', w:  6, name: "…e6" },
-      { uci: 'g7g6', w:  4, name: "…g6" },
-    ],
-
-    "c3": [
-      { uci: 'd7d5', w: 22, name: "Saragossa: …d5" },
-      { uci: 'e7e5', w: 20, name: "…e5" },
-      { uci: 'g8f6', w: 14, name: "…Nf6" },
-      { uci: 'c7c5', w: 12, name: "…c5" },
-      { uci: 'e7e6', w: 10, name: "…e6" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b8c6', w:  4, name: "…Nc6" },
-      { uci: 'b7b6', w:  3, name: "…b6" },
-    ],
-
-    "e3": [
-      { uci: 'd7d5', w: 22, name: "…d5" },
-      { uci: 'g8f6', w: 18, name: "…Nf6" },
-      { uci: 'e7e5', w: 16, name: "…e5" },
-      { uci: 'c7c5', w: 14, name: "…c5" },
-      { uci: 'e7e6', w: 12, name: "…e6" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-    ],
-
-    "d3": [
-      { uci: 'd7d5', w: 22, name: "…d5" },
-      { uci: 'g8f6', w: 18, name: "…Nf6" },
-      { uci: 'e7e5', w: 16, name: "…e5" },
-      { uci: 'c7c5', w: 14, name: "…c5" },
-      { uci: 'e7e6', w: 12, name: "…e6" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-    ],
-
-    // --- Offbeat first moves (still give Black variety) ---
-    "a3": [
-      { uci: 'd7d5', w: 20, name: "…d5" },
-      { uci: 'e7e5', w: 18, name: "…e5" },
-      { uci: 'g8f6', w: 14, name: "…Nf6" },
-      { uci: 'c7c5', w: 12, name: "…c5" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-    ],
-
-    "h3": [
-      { uci: 'd7d5', w: 20, name: "…d5" },
-      { uci: 'e7e5', w: 18, name: "…e5" },
-      { uci: 'g8f6', w: 14, name: "…Nf6" },
-      { uci: 'c7c5', w: 12, name: "…c5" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-    ],
-
-    "a4": [
-      { uci: 'd7d5', w: 20, name: "…d5" },
-      { uci: 'e7e5', w: 18, name: "…e5" },
-      { uci: 'g8f6', w: 14, name: "…Nf6" },
-      { uci: 'c7c5', w: 12, name: "…c5" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-    ],
-
-    "h4": [
-      { uci: 'd7d5', w: 20, name: "…d5" },
-      { uci: 'e7e5', w: 18, name: "…e5" },
-      { uci: 'g8f6', w: 14, name: "…Nf6" },
-      { uci: 'c7c5', w: 12, name: "…c5" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b7b6', w:  4, name: "…b6" },
-    ],
-
-    "g4": [
-      { uci: 'd7d5', w: 28, name: "Grob: …d5" },
-      { uci: 'e7e5', w: 18, name: "…e5" },
-      { uci: 'h7h5', w: 16, name: "…h5" },
-      { uci: 'g8f6', w: 12, name: "…Nf6" },
-      { uci: 'c7c5', w:  8, name: "…c5" },
-      { uci: 'g7g6', w:  6, name: "…g6" },
-      { uci: 'f7f5', w:  4, name: "…f5" },
-    ],
-
-    "f3": [
-      { uci: 'e7e5', w: 24, name: "Barnes: …e5" },
-      { uci: 'd7d5', w: 20, name: "…d5" },
-      { uci: 'g8f6', w: 14, name: "…Nf6" },
-      { uci: 'c7c5', w: 12, name: "…c5" },
-      { uci: 'g7g6', w:  8, name: "…g6" },
-      { uci: 'e7e6', w:  8, name: "…e6" },
-    ],
-
-    "Nh3": [
-      { uci: 'd7d5', w: 22, name: "…d5" },
-      { uci: 'g8f6', w: 18, name: "…Nf6" },
-      { uci: 'e7e5', w: 16, name: "…e5" },
-      { uci: 'c7c5', w: 14, name: "…c5" },
-      { uci: 'g7g6', w: 10, name: "…g6" },
-      { uci: 'e7e6', w: 10, name: "…e6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b8c6', w:  4, name: "…Nc6" },
-    ],
-
-    "Na3": [
-      { uci: 'd7d5', w: 22, name: "…d5" },
-      { uci: 'g8f6', w: 18, name: "…Nf6" },
-      { uci: 'e7e5', w: 16, name: "…e5" },
-      { uci: 'c7c5', w: 14, name: "…c5" },
-      { uci: 'g7g6', w: 10, name: "…g6" },
-      { uci: 'e7e6', w: 10, name: "…e6" },
-      { uci: 'c7c6', w:  6, name: "…c6" },
-      { uci: 'b8c6', w:  4, name: "…Nc6" },
-    ],
-
-    // Fallback so *any* weird first move still gets variety:
-    "__default": [
-      { uci: 'd7d5', w: 28, name: "Default: …d5" },
-      { uci: 'g8f6', w: 24, name: "Default: …Nf6" },
-      { uci: 'e7e5', w: 18, name: "Default: …e5" },
-      { uci: 'c7c5', w: 16, name: "Default: …c5" },
-      { uci: 'e7e6', w: 10, name: "Default: …e6" },
-      { uci: 'g7g6', w:  8, name: "Default: …g6" },
-      { uci: 'c7c6', w:  6, name: "Default: …c6" },
-      { uci: 'b7b6', w:  4, name: "Default: …b6" },
-    ],
-  };
-
+  const OPENING_BOOK_BLACK = { "__default": [
+    { uci: 'd7d5', w: 28, name: "Default: …d5" },
+    { uci: 'g8f6', w: 24, name: "Default: …Nf6" },
+    { uci: 'e7e5', w: 18, name: "Default: …e5" },
+    { uci: 'c7c5', w: 16, name: "Default: …c5" },
+    { uci: 'e7e6', w: 10, name: "Default: …e6" },
+    { uci: 'g7g6', w:  8, name: "Default: …g6" },
+    { uci: 'c7c6', w:  6, name: "Default: …c6" },
+    { uci: 'b7b6', w:  4, name: "Default: …b6" },
+  ]};
 
   // --- DOM ---
   const boardEl = document.getElementById('board');
@@ -819,7 +582,7 @@
   const candNEl = document.getElementById('candN');
   const alphaEl = document.getElementById('alpha');
   const refineNEl = document.getElementById('refineN');
-  // Hidden (kept for compatibility, but not used for randomness anymore)
+
   const openingPliesEl = document.getElementById('openingPlies');
   const randMarginEl = document.getElementById('randMargin');
 
@@ -857,6 +620,11 @@
   const dbgHideBtn = document.getElementById('dbgHide');
   const dbgStateEl = document.getElementById('dbgState');
   const dbgConnEl = document.getElementById('dbgConn');
+
+  // ✅ NEW: Session link DOM
+  const shareLinkEl = document.getElementById('shareLink');
+  const copyShareLinkBtn = document.getElementById('copyShareLinkBtn');
+  const clearGuidBtn = document.getElementById('clearGuidBtn');
 
   // --- Game ---
   const game = new Chess();
@@ -941,23 +709,110 @@
     setTimeout(()=>URL.revokeObjectURL(url), 1000);
   }
 
+  // ==========================================================
+  // ✅ NEW: Deep-link session GUID (?guid=...)
+  // ==========================================================
+  function _safeGuidString(x){
+    // Adjust to your hash rules if you want stricter validation
+    const s = String(x || "").trim();
+    if(!s) return null;
+    if(s.length > 256) return null;
+    return s;
+  }
+
+  function getGuidFromUrl(){
+    try{
+      const u = new URL(location.href);
+      const g = u.searchParams.get('guid');
+      return _safeGuidString(g);
+    }catch(_){
+      return null;
+    }
+  }
+
+  function buildSessionLink(guid){
+    // Works for localhost + prod. If you ALWAYS want genesisl1.com, replace origin+pathname accordingly.
+    const u = new URL(location.origin + location.pathname);
+    u.searchParams.set('guid', String(guid));
+    return u.toString();
+  }
+
+  function updateShareLinkUI(guid){
+    if(!shareLinkEl) return;
+    const g = _safeGuidString(guid);
+    shareLinkEl.value = g ? buildSessionLink(g) : "";
+  }
+
+  function setGuidInUrl(guid){
+    const g = _safeGuidString(guid);
+    if(!g){ showToast("Invalid guid", "warn"); return false; }
+    const u = new URL(location.href);
+    u.searchParams.set('guid', g);
+    history.replaceState(null, "", u.toString());
+    updateShareLinkUI(g);
+    return true;
+  }
+
+  function clearGuidInUrl(){
+    const u = new URL(location.href);
+    u.searchParams.delete('guid');
+    history.replaceState(null, "", u.toString());
+    updateShareLinkUI(null);
+  }
+
+  // Expose a tiny API so your existing Host/Join logic can call it:
+  // - after Host creates hash: window.GENESIS_SESSION.setGuid(hash)
+  // - when Join wants guid:   window.GENESIS_SESSION.getGuid()
+  window.GENESIS_SESSION = {
+    getGuid: () => getGuidFromUrl(),
+    setGuid: (guid) => setGuidInUrl(guid),
+    clearGuid: () => clearGuidInUrl(),
+    buildLink: (guid) => buildSessionLink(guid),
+    updateUI: (guid) => updateShareLinkUI(guid)
+  };
+
+  if(copyShareLinkBtn){
+    copyShareLinkBtn.addEventListener('click', async ()=>{
+      if(!shareLinkEl.value){ showToast("No link yet", "warn"); return; }
+      await copyText(shareLinkEl.value);
+    });
+  }
+  if(clearGuidBtn){
+    clearGuidBtn.addEventListener('click', ()=>{
+      clearGuidInUrl();
+      showToast("Link cleared", "ok");
+      dock("🔗 guid cleared from URL");
+    });
+  }
+
+  // Auto-load guid on startup (prefill share field)
+  const _incomingGuid = getGuidFromUrl();
+  if(_incomingGuid){
+    updateShareLinkUI(_incomingGuid);
+    dock(`🔗 guid from URL: ${_incomingGuid}`);
+    // If you have an existing Join input/button elsewhere, wire it here.
+    // Example:
+    // joinHashInput.value = _incomingGuid;
+    // joinBtn.click();
+  }
+
   // ---------------------------
   // Chess clocks (FIDE 90+30, start on first move)
   // ---------------------------
-  let timeForfeit = null; // { loser:'w'|'b', winner:'w'|'b' }
+  let timeForfeit = null;
 
   function sideName(c){ return c==='w'?'White':'Black'; }
   function isHardGameOver(){ return !!timeForfeit || game.game_over(); }
 
   const CLOCK = {
-    baseMs: 90 * 60 * 1000, // 90 minutes each
-    incMs: 30 * 1000,       // +30 seconds per move
+    baseMs: 90 * 60 * 1000,
+    incMs: 30 * 1000,
     remain: { w: 90 * 60 * 1000, b: 90 * 60 * 1000 },
     active: 'w',
     running: false,
-    started: false,         // clocks start ONLY when first move is made
+    started: false,
     lastTs: null,
-    moveStack: [] // {color, spentMs}
+    moveStack: []
   };
 
   function fmtClock(ms){
@@ -1018,12 +873,11 @@
   }
 
   function clockOnMoveMade(moverColor){
-    // Start clocks on FIRST move of the game (no time runs before first move).
     if(!CLOCK.started){
       CLOCK.started = true;
     }
 
-    const spent = clockStopAndGetSpent(); // 0 if clock wasn't running yet
+    const spent = clockStopAndGetSpent();
     CLOCK.moveStack.push({ color: moverColor, spentMs: spent });
 
     if(CLOCK.incMs > 0) CLOCK.remain[moverColor] += CLOCK.incMs;
@@ -1045,7 +899,6 @@
       if(CLOCK.incMs > 0) CLOCK.remain[rec.color] -= CLOCK.incMs;
     }
 
-    // Undo can "un-start" the game if we went back to ply 0
     if(CLOCK.moveStack.length === 0){
       CLOCK.started = false;
       CLOCK.running = false;
@@ -1070,7 +923,6 @@
     const w = clockEffectiveRemain('w');
     const b = clockEffectiveRemain('b');
 
-    // Time forfeit detection (simple online-style)
     if(!timeForfeit && CLOCK.started && !game.game_over() && (w <= 0 || b <= 0)){
       const loser = (w <= 0) ? 'w' : 'b';
       const winner = (loser === 'w') ? 'b' : 'w';
@@ -1283,8 +1135,8 @@
   function renderCaptured(){
     if(!capsByBlackEl || !capsByWhiteEl) return;
     const c = capturedCounts();
-    capsByBlackEl.innerHTML = formatCapturedRow(c.b, 'w'); // captured by Black => white pieces
-    capsByWhiteEl.innerHTML = formatCapturedRow(c.w, 'b'); // captured by White => black pieces
+    capsByBlackEl.innerHTML = formatCapturedRow(c.b, 'w');
+    capsByWhiteEl.innerHTML = formatCapturedRow(c.w, 'b');
   }
 
   function renderAll(){ renderBoard(); renderCaptured(); updateStatus(); updateMoves(); updateFen(); renderClocks(); }
@@ -1481,7 +1333,7 @@
   function sqToIndex(sq){
     const f = sq.charCodeAt(0) - 97;
     const r = parseInt(sq[1],10) - 1;
-    return r*8 + f; // a1=0
+    return r*8 + f;
   }
 
   function piecePlaneIndex(piece){
@@ -1666,12 +1518,7 @@
     }
   }
 
-  function openingRandMargin(){
-    // Variety is handled ONLY by the opening book on Black's first move.
-    // Engine search afterwards is deterministic (no randMargin).
-    return 0;
-  }
-
+  function openingRandMargin(){ return 0; }
   function uciOf(mv){ return `${mv.from}${mv.to}${mv.promotion||''}`; }
 
   function capValueOfMoveVerbose(mv){
@@ -1679,7 +1526,7 @@
     if(mv.captured){
       return PIECE_VALUE[mv.captured] || 0;
     }
-    if(f.includes('e')) return 100; // en passant
+    if(f.includes('e')) return 100;
     return 0;
   }
 
@@ -1782,7 +1629,6 @@
   function modeCallsEstimate(mode, candN, refineN){
     if(mode === '2ply') return 1 + 2*candN;
     if(mode === '1plyWide') return 1 + candN;
-    // split refine
     return 1 + Math.max(0, Math.min(refineN, candN));
   }
 
@@ -1793,9 +1639,9 @@
     const calls = modeCallsEstimate(mode, candN, refineN);
 
     const label =
-      mode === '2ply' ? '2‑ply (my→opp→my)' :
-      mode === '1plyWide' ? '1‑ply widened (refine all)' :
-      '1‑ply (split refine)';
+      mode === '2ply' ? '2-ply (my→opp→my)' :
+      mode === '1plyWide' ? '1-ply widened (refine all)' :
+      '1-ply (split refine)';
 
     const note =
       mode === '2ply'
@@ -1805,8 +1651,6 @@
           : `Fast/cheap. Uses ~${calls} eth_call per move (1×inferTopK + refineN inferBest).`;
 
     modeInfoEl.textContent = `${label} — ${note}`;
-
-    // enable refineN only for split refine
     refineNEl.disabled = (mode !== '1ply');
   }
 
@@ -1829,7 +1673,6 @@
   // Mate-in-1 guarantee + terminal helpers
   // ---------------------------
   function materialBalance(g){
-    // returns (white material - black material) in centipawns-ish using PIECE_VALUE
     let w = 0, b = 0;
     for(const sq of allSquaresA1H8()){
       const p = g.get(sq);
@@ -1841,10 +1684,9 @@
   }
 
   function drawScoreFromMoverPerspective(child, moverColor){
-    // Draw is "good" if you're losing material, "bad" if you're winning.
-    const diff = materialBalance(child); // w-b
-    const diffFromMover = (moverColor === 'w') ? diff : -diff; // positive => mover ahead
-    return -diffFromMover * MY_CAP_SCALE; // keep scale aligned with material heuristics
+    const diff = materialBalance(child);
+    const diffFromMover = (moverColor === 'w') ? diff : -diff;
+    return -diffFromMover * MY_CAP_SCALE;
   }
 
   function findMateIn1Moves(fen, movesVerbose){
@@ -1870,17 +1712,17 @@
     if(!mateMoves.length) return null;
 
     const chosen = mateMoves[0];
-    dock(`💥 mate‑in‑1 detected → forcing ${uciOf(chosen)} (skipping RPC)`);
+    dock(`💥 mate-in-1 detected → forcing ${uciOf(chosen)} (skipping RPC)`);
 
     const mover = game.turn();
     const mvObj = game.move({ from: chosen.from, to: chosen.to, promotion: chosen.promotion });
     if(!mvObj){
-      dock(`❌ mate‑in‑1 move unexpectedly illegal: ${uciOf(chosen)}`);
+      dock(`❌ mate-in-1 move unexpectedly illegal: ${uciOf(chosen)}`);
       if(trigger==="manual") showToast(`Illegal mate move? ${uciOf(chosen)}`, 'error');
       return null;
     }
     clockOnMoveMade(mover);
-    dock(`🏁 mate‑in‑1 played: ${mvObj.san} | FEN: ${game.fen()}`);
+    dock(`🏁 mate-in-1 played: ${mvObj.san} | FEN: ${game.fen()}`);
     clearSelection(); renderAll();
     afterAnyMove("engine");
     if(trigger==="manual") showToast(`Mate in 1: ${mvObj.san}`, 'ok');
@@ -1888,9 +1730,6 @@
   }
 
   function tryPlayOpeningBook(trigger="manual"){
-    // Book is used only in true opening phase:
-    //  - White: first move from initial position (ply 0)
-    //  - Black: first reply after White's first move (ply 1)
     if(promotionPending) return null;
     if(isHardGameOver()) return null;
 
@@ -1898,7 +1737,6 @@
     const isInitialStart =
       fen.startsWith("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -");
 
-    // --- (A) White first move book (only from true initial position) ---
     if(game.turn() === 'w' && plyCount() === 0 && isInitialStart){
       const legal = game.moves({ verbose:true });
       const options = [];
@@ -1923,7 +1761,6 @@
       return uciOf(pick.mv);
     }
 
-    // --- (B) Black first reply book (after White played exactly 1 move) ---
     if(game.turn() !== 'b') return null;
     if(plyCount() !== 1) return null;
 
@@ -1956,7 +1793,6 @@
     if(trigger === "manual") showToast(`Book: ${mvObj.san}`, 'ok');
     return uciOf(pick.mv);
   }
-
 
   // ---------------------------
   // Engine connect / autoplay
@@ -2043,14 +1879,12 @@
     renderAll();
 
     try{
-      // 0) Pure chess.js overrides (no RPC required)
       const mateUci = tryForceMateIn1(trigger);
       if(mateUci) return mateUci;
 
       const bookUci = tryPlayOpeningBook(trigger);
       if(bookUci) return bookUci;
 
-      // 1) Onchain path
       const ok = await ensureConnected();
       if(!ok){
         dock("⚠️ engine not ready (weightsReady=false or connect failed)");
@@ -2087,7 +1921,7 @@
     const candN = Math.max(1, Math.min(32, parseInt(candNEl.value||'6',10) || 6));
     const alpha = Math.max(0, Math.min(255, parseInt(alphaEl.value||'224',10) || 224));
     const refineN = Math.max(0, Math.min(32, parseInt(refineNEl.value||'3',10) || 3));
-    const randMargin = 0; // deterministic beyond (opening book already handled)
+    const randMargin = 0;
     const mode = String(searchModeEl.value||'1ply');
 
     DBG.lastRefines = [];
@@ -2096,34 +1930,31 @@
     const moverColor = game.turn();
     const rootFen = game.fen();
 
-    // ---- Mate-in-1 guarantee (pure chess.js, no extra RPC calls) ----
     const rootMovesVerbose = game.moves({ verbose:true });
     const mateMoves = findMateIn1Moves(rootFen, rootMovesVerbose);
     if(mateMoves.length){
       const chosen = mateMoves[0];
-      dock(`💥 mate‑in‑1 detected → forcing ${uciOf(chosen)} (skipping inferTopK/inferBest)`);
+      dock(`💥 mate-in-1 detected → forcing ${uciOf(chosen)} (skipping inferTopK/inferBest)`);
       const mover = game.turn();
       const mvObj = game.move({ from: chosen.from, to: chosen.to, promotion: chosen.promotion });
       if(!mvObj){
-        dock(`❌ mate‑in‑1 move unexpectedly illegal: ${uciOf(chosen)}`);
+        dock(`❌ mate-in-1 move unexpectedly illegal: ${uciOf(chosen)}`);
         if(trigger==="manual") showToast(`Illegal mate move? ${uciOf(chosen)}`, 'error');
         return null;
       }
       clockOnMoveMade(mover);
-      dock(`🏁 mate‑in‑1 played: ${mvObj.san} | FEN: ${game.fen()}`);
+      dock(`🏁 mate-in-1 played: ${mvObj.san} | FEN: ${game.fen()}`);
       renderAll();
       afterAnyMove("engine");
       if(trigger==="manual") showToast(`Mate in 1: ${mvObj.san}`, 'ok');
       return uciOf(chosen);
     }
 
-    // ---- Normal engine path ----
     const rootState = boardStateTupleFromGame(game);
     const root = legalMovesAndMaps(game);
 
     dock(`🤖 ${trigger} | mode=${mode} | turn=${game.turn()} ply=${plyCount()} | inferTopK(k=${topK})…`);
 
-    // 1) topK
     let top;
     const t0 = performance.now();
     try{
@@ -2147,7 +1978,6 @@
     const logitMap = new Map();
     for(let i=0;i<policyIdx.length;i++) logitMap.set(policyIdx[i], policyLogits[i]);
 
-    // show top 5
     const topUci = [];
     for(let i=0;i<Math.min(5, policyIdx.length);i++){
       const mv = root.idxToMove.get(policyIdx[i]);
@@ -2155,7 +1985,6 @@
     }
     dock(`✅ inferTopK ${DBG.lastTopK.ms}ms | top: ${topUci.join("  ")}`);
 
-    // 2) candidates = policy topK ∪ all captures/checks (so tactics always enter)
     const candMap = new Map();
     for(const idx of policyIdx){
       const mv = root.idxToMove.get(idx);
@@ -2184,13 +2013,11 @@
       return await search2Ply(trigger, rootFen, moverColor, pickedCand, alpha, randMargin);
     }
 
-    // 1‑ply (split refine or widened)
     const refineCount = (mode === '1plyWide') ? pickedCand.length : Math.min(refineN, pickedCand.length);
     return await search1Ply(trigger, rootFen, moverColor, pickedCand, alpha, randMargin, refineCount);
   }
 
   async function search1Ply(trigger, rootFen, moverColor, pickedCand, alpha, randMargin, refineCount){
-    // Build fastScore list
     const scored = [];
     for(const c of pickedCand){
       const child = new Chess(rootFen);
@@ -2199,7 +2026,6 @@
 
       const myCap = capValueOfMoveVerbose(played);
 
-      // Terminal child handling (no inferBest with empty masks)
       if(child.game_over()){
         if(child.in_checkmate()){
           scored.push({
@@ -2211,7 +2037,7 @@
             oppLogit: 0, refineMs: 0,
             hangPenalty: 0
           });
-          dock(`💥 terminal(win) detected in 1‑ply scoring: ${uciOf(c.mv)} → score=${MATE_SCORE}`);
+          dock(`💥 terminal(win) detected in 1-ply scoring: ${uciOf(c.mv)} → score=${MATE_SCORE}`);
           continue;
         } else {
           const drawScore = drawScoreFromMoverPerspective(child, moverColor);
@@ -2258,13 +2084,11 @@
       return null;
     }
 
-    // Sort by fastScore to decide which ones to refine first
     scored.sort((a,b)=>b.fastScore - a.fastScore);
 
     const toRefine = scored.slice(0, Math.min(refineCount, scored.length));
-    dock(`🔧 1‑ply refine: mode=${searchModeEl.value} refineCount=${toRefine.length}/${scored.length} (parallel=${MAX_PAR_CALLS})`);
+    dock(`🔧 1-ply refine: mode=${searchModeEl.value} refineCount=${toRefine.length}/${scored.length} (parallel=${MAX_PAR_CALLS})`);
 
-    // Refine (parallel)
     await mapPool(toRefine, MAX_PAR_CALLS, async (c) => {
       if(c.terminal){
         dock(`⏭️ refine skip (terminal=${c.terminal}): ${uciOf(c.mv)}`);
@@ -2274,7 +2098,6 @@
       const child = new Chess(rootFen);
       child.move({ from: c.mv.from, to: c.mv.to, promotion: c.mv.promotion });
 
-      // If somehow terminal here, skip.
       if(child.game_over()){
         c.terminal = child.in_checkmate() ? "win" : "draw";
         c.refinedScore = c.fastScore;
@@ -2283,9 +2106,8 @@
       }
 
       const childState = boardStateTupleFromGame(child);
-      const opp = legalMovesAndMaps(child); // full legal for strength
+      const opp = legalMovesAndMaps(child);
 
-      // Guard: never call inferBest on empty legal set
       if(!opp.moves.length){
         c.terminal = "draw";
         c.refinedScore = drawScoreFromMoverPerspective(child, moverColor);
@@ -2324,7 +2146,6 @@
       }
     });
 
-    // Pick
     scored.sort((a,b)=>{
       if(b.refinedScore !== a.refinedScore) return b.refinedScore - a.refinedScore;
       return b.fastScore - a.fastScore;
@@ -2335,7 +2156,6 @@
     const chosenMove = pick.mv;
     const uci = uciOf(chosenMove);
 
-    // Apply (clock + move)
     const mover = game.turn();
     const mvObj = game.move({ from: chosenMove.from, to: chosenMove.to, promotion: chosenMove.promotion });
     if(!mvObj){
@@ -2353,7 +2173,7 @@
   }
 
   async function search2Ply(trigger, rootFen, moverColor, pickedCand, alpha, randMargin){
-    dock(`🧩 2‑ply: candN=${pickedCand.length} → calls≈${1 + 2*pickedCand.length} (parallel=${MAX_PAR_CALLS})`);
+    dock(`🧩 2-ply: candN=${pickedCand.length} → calls≈${1 + 2*pickedCand.length} (parallel=${MAX_PAR_CALLS})`);
 
     const cand = [];
     for(const c of pickedCand){
@@ -2363,7 +2183,6 @@
 
       const myCap = capValueOfMoveVerbose(played);
 
-      // Terminal after our move: do NOT call inferBest on empty masks
       if(child.game_over()){
         if(child.in_checkmate()){
           cand.push({
@@ -2379,7 +2198,7 @@
             outcomeScore: MATE_SCORE,
             score2: MATE_SCORE
           });
-          dock(`💥 2‑ply terminal(win): ${uciOf(c.mv)} score=${MATE_SCORE}`);
+          dock(`💥 2-ply terminal(win): ${uciOf(c.mv)} score=${MATE_SCORE}`);
         } else {
           const drawScore = drawScoreFromMoverPerspective(child, moverColor);
           cand.push({
@@ -2395,7 +2214,7 @@
             outcomeScore: drawScore,
             score2: drawScore
           });
-          dock(`🏁 2‑ply terminal(draw): ${uciOf(c.mv)} drawScore=${drawScore}`);
+          dock(`🏁 2-ply terminal(draw): ${uciOf(c.mv)} drawScore=${drawScore}`);
         }
         continue;
       }
@@ -2416,18 +2235,15 @@
         oppCapMax,
         fastScore,
         hangPenalty,
-        // child
         childFen: child.fen(),
         childState: boardStateTupleFromGame(child),
         oppMask: oppMaps.mask,
         oppIdxToMove: oppMaps.idxToMove,
         oppMovesVerbose: oppMaps.moves,
-        // results
         oppBestIdx: null,
         oppBestLogit: 0,
         oppChosenMove: null,
         oppMs: 0,
-        // grandchild
         grandFen: null,
         grandState: null,
         my2Mask: null,
@@ -2435,34 +2251,30 @@
         my2BestIdx: null,
         my2BestLogit: 0,
         my2Ms: 0,
-        // terminal outcome (set later if line ends)
         outcome: null,
         outcomeScore: null,
-        // final
         score2: fastScore
       });
     }
 
     if(cand.length === 0){
-      dock("❌ 2‑ply: no candidates built");
-      if(trigger==="manual") showToast("2‑ply: No candidates (unexpected)", "error");
+      dock("❌ 2-ply: no candidates built");
+      if(trigger==="manual") showToast("2-ply: No candidates (unexpected)", "error");
       return null;
     }
 
     const active = cand.filter(x => !x.outcome);
 
-    // Phase 1: opponent best reply via inferBest(child)
     await mapPool(active, MAX_PAR_CALLS, async (c) => {
-      // Guard: if opponent has no legal moves, treat as draw (shouldn't because child.game_over handled)
       if(!c.oppMovesVerbose || !c.oppMovesVerbose.length){
         c.outcome = "draw";
         c.outcomeScore = drawScoreFromMoverPerspective(new Chess(c.childFen), moverColor);
         c.score2 = c.outcomeScore;
-        dock(`🏁 2‑ply: opp has 0 legal moves after ${uciOf(c.mv)} → treat as draw`);
+        dock(`🏁 2-ply: opp has 0 legal moves after ${uciOf(c.mv)} → treat as draw`);
         return;
       }
 
-      dock(`🔎 2‑ply opp: inferBest after ${uciOf(c.mv)} …`);
+      dock(`🔎 2-ply opp: inferBest after ${uciOf(c.mv)} …`);
       try{
         const r = await inferBestWithMask(c.childState, c.oppMask);
         c.oppBestIdx = r.bestIdx;
@@ -2471,7 +2283,6 @@
 
         const nnMove = c.oppIdxToMove.get(c.oppBestIdx) || null;
 
-        // If a big capture exists, assume opponent takes it (line realism)
         let chosen = nnMove;
         if(c.oppCapMax >= OPP_CAPTURE_OVERRIDE_AT){
           const tac = bestTacticalMoveNoLogit(c.oppMovesVerbose);
@@ -2482,33 +2293,25 @@
         }
         c.oppChosenMove = chosen;
 
-        dock(`✅ 2‑ply opp: ${uciOf(c.mv)} | oppLog=${c.oppBestLogit} ms=${c.oppMs} | reply=${chosen ? uciOf(chosen) : "(none)"}`);
+        dock(`✅ 2-ply opp: ${uciOf(c.mv)} | oppLog=${c.oppBestLogit} ms=${c.oppMs} | reply=${chosen ? uciOf(chosen) : "(none)"}`);
 
-        // Build grandchild
         const grand = new Chess(c.childFen);
         if(chosen){
-          const ok = grand.move({ from: chosen.from, to: chosen.to, promotion: chosen.promotion });
-          if(!ok){
-            c.grandFen = grand.fen();
-          } else {
-            c.grandFen = grand.fen();
-          }
-        } else {
-          c.grandFen = grand.fen();
+          grand.move({ from: chosen.from, to: chosen.to, promotion: chosen.promotion });
         }
+        c.grandFen = grand.fen();
 
-        // If line ends here, set outcome and skip my2
         if(grand.game_over()){
           if(grand.in_checkmate()){
             c.outcome = "loss";
             c.outcomeScore = -MATE_SCORE;
             c.score2 = c.outcomeScore;
-            dock(`💀 2‑ply terminal(loss): after ${uciOf(c.mv)} … opponent line ends in mate`);
+            dock(`💀 2-ply terminal(loss): after ${uciOf(c.mv)} … opponent line ends in mate`);
           } else {
             c.outcome = "draw";
             c.outcomeScore = drawScoreFromMoverPerspective(grand, moverColor);
             c.score2 = c.outcomeScore;
-            dock(`🏁 2‑ply terminal(draw): after ${uciOf(c.mv)} … line ends in draw`);
+            dock(`🏁 2-ply terminal(draw): after ${uciOf(c.mv)} … line ends in draw`);
           }
           return;
         }
@@ -2518,19 +2321,17 @@
         c.my2Mask = my2Maps.mask;
         c.my2IdxToMove = my2Maps.idxToMove;
 
-        // Guard: if we have no legal moves (shouldn't because not game_over), treat as draw
         if(!my2Maps.moves.length){
           c.outcome = "draw";
           c.outcomeScore = drawScoreFromMoverPerspective(grand, moverColor);
           c.score2 = c.outcomeScore;
-          dock(`🏁 2‑ply: my2 has 0 legal moves after ${uciOf(c.mv)} → treat as draw`);
+          dock(`🏁 2-ply: my2 has 0 legal moves after ${uciOf(c.mv)} → treat as draw`);
           return;
         }
 
       } catch(e){
-        setError(e, `2‑ply inferBest opp after ${uciOf(c.mv)}`);
+        setError(e, `2-ply inferBest opp after ${uciOf(c.mv)}`);
 
-        // Fallback opponent move: tactical
         const chosen = bestTacticalMoveNoLogit(c.oppMovesVerbose) || c.oppMovesVerbose[0] || null;
         c.oppChosenMove = chosen;
         c.oppBestLogit = 0;
@@ -2547,12 +2348,12 @@
             c.outcome = "loss";
             c.outcomeScore = -MATE_SCORE;
             c.score2 = c.outcomeScore;
-            dock(`💀 2‑ply terminal(loss): opp fallback leads to mate after ${uciOf(c.mv)}`);
+            dock(`💀 2-ply terminal(loss): opp fallback leads to mate after ${uciOf(c.mv)}`);
           } else {
             c.outcome = "draw";
             c.outcomeScore = drawScoreFromMoverPerspective(grand, moverColor);
             c.score2 = c.outcomeScore;
-            dock(`🏁 2‑ply terminal(draw): opp fallback ends draw after ${uciOf(c.mv)}`);
+            dock(`🏁 2-ply terminal(draw): opp fallback ends draw after ${uciOf(c.mv)}`);
           }
           return;
         }
@@ -2562,11 +2363,10 @@
         c.my2Mask = my2Maps.mask;
         c.my2IdxToMove = my2Maps.idxToMove;
 
-        dock(`⚠️ 2‑ply opp failed for ${uciOf(c.mv)} → reply=${chosen ? uciOf(chosen) : "(none)"} (tactical fallback)`);
+        dock(`⚠️ 2-ply opp failed for ${uciOf(c.mv)} → reply=${chosen ? uciOf(chosen) : "(none)"} (tactical fallback)`);
       }
     });
 
-    // Phase 2: our best reply via inferBest(grandchild)
     const active2 = cand.filter(x => !x.outcome);
     await mapPool(active2, MAX_PAR_CALLS, async (c) => {
       const grand = new Chess(c.grandFen);
@@ -2576,12 +2376,12 @@
           c.outcome = "loss";
           c.outcomeScore = -MATE_SCORE;
           c.score2 = c.outcomeScore;
-          dock(`💀 2‑ply terminal(loss): ${uciOf(c.mv)} grand is mate`);
+          dock(`💀 2-ply terminal(loss): ${uciOf(c.mv)} grand is mate`);
         } else {
           c.outcome = "draw";
           c.outcomeScore = drawScoreFromMoverPerspective(grand, moverColor);
           c.score2 = c.outcomeScore;
-          dock(`🏁 2‑ply terminal(draw): ${uciOf(c.mv)} grand is draw`);
+          dock(`🏁 2-ply terminal(draw): ${uciOf(c.mv)} grand is draw`);
         }
         return;
       }
@@ -2591,11 +2391,11 @@
         c.outcome = "draw";
         c.outcomeScore = drawScoreFromMoverPerspective(grand, moverColor);
         c.score2 = c.outcomeScore;
-        dock(`🏁 2‑ply: my2 has 0 legal moves (unexpected) after ${uciOf(c.mv)} → draw`);
+        dock(`🏁 2-ply: my2 has 0 legal moves (unexpected) after ${uciOf(c.mv)} → draw`);
         return;
       }
 
-      dock(`🔎 2‑ply my2: inferBest after ${uciOf(c.mv)} …`);
+      dock(`🔎 2-ply my2: inferBest after ${uciOf(c.mv)} …`);
       try{
         const r = await inferBestWithMask(c.grandState, c.my2Mask);
         c.my2BestIdx = r.bestIdx;
@@ -2603,16 +2403,15 @@
         c.my2Ms = r.ms;
 
         const my2Move = c.my2IdxToMove ? (c.my2IdxToMove.get(c.my2BestIdx) || null) : null;
-        dock(`✅ 2‑ply my2: ${uciOf(c.mv)} | my2Log=${c.my2BestLogit} ms=${c.my2Ms} | my2=${my2Move ? uciOf(my2Move) : "(idx)"} `);
+        dock(`✅ 2-ply my2: ${uciOf(c.mv)} | my2Log=${c.my2BestLogit} ms=${c.my2Ms} | my2=${my2Move ? uciOf(my2Move) : "(idx)"} `);
       }catch(e){
-        setError(e, `2‑ply inferBest my2 after ${uciOf(c.mv)}`);
+        setError(e, `2-ply inferBest my2 after ${uciOf(c.mv)}`);
         c.my2BestLogit = 0;
         c.my2Ms = 0;
-        dock(`⚠️ 2‑ply my2 failed for ${uciOf(c.mv)} → my2Log=0`);
+        dock(`⚠️ 2-ply my2 failed for ${uciOf(c.mv)} → my2Log=0`);
       }
     });
 
-    // Final scoring
     for(const c of cand){
       if(c.outcomeScore != null){
         DBG.last2Ply.push({
@@ -2669,13 +2468,13 @@
     const mover = game.turn();
     const mvObj = game.move({ from: chosenMove.from, to: chosenMove.to, promotion: chosenMove.promotion });
     if(!mvObj){
-      dock(`❌ 2‑ply illegal chosen move (shouldn't happen): ${uci}`);
+      dock(`❌ 2-ply illegal chosen move (shouldn't happen): ${uci}`);
       if(trigger==="manual") showToast(`Illegal chosen move: ${uci}`, 'error');
       return null;
     }
     clockOnMoveMade(mover);
 
-    dock(`🏁 2‑ply chosen=${uci} | score2=${pick.score2} outcome=${pick.outcome||"play"} fast=${pick.fastScore||0} hangPen=${pick.hangPenalty||0}`);
+    dock(`🏁 2-ply chosen=${uci} | score2=${pick.score2} outcome=${pick.outcome||"play"} fast=${pick.fastScore||0} hangPen=${pick.hangPenalty||0}`);
     renderAll();
     afterAnyMove("engine");
     if(trigger==="manual") showToast(`Engine: ${uci}`, 'ok');
@@ -2709,10 +2508,7 @@
     dock(`📥 PGN loaded | ply=${plyCount()} | FEN: ${game.fen()}`);
     renderAll();
     showToast("PGN loaded", "ok");
-
-    // Reset clocks (start running immediately if the PGN already has moves)
     clockReset({ startRunning: plyCount() > 0 });
-
     afterAnyMove("pgn-load");
   });
   pgnCancelBtn.addEventListener('click', ()=>closePgnModal());
@@ -2725,10 +2521,7 @@
     game.reset(); clearSelection(); closePromotionModal(); renderAll();
     dock("🆕 new game");
     showToast("New game", "ok");
-
-    // FIDE 90+30, start only when first move is made
     clockReset({ startRunning: false });
-
     afterAnyMove("new-game");
   });
 
@@ -2739,9 +2532,7 @@
     clearSelection(); renderAll();
     dock(`↩️ undo | FEN: ${game.fen()}`);
     showToast("Undid move", "ok");
-
     clockOnUndo();
-
     afterAnyMove("undo");
   });
 
@@ -2770,7 +2561,6 @@
     dock(`📥 FEN loaded | ply=${plyCount()} | FEN: ${game.fen()}`);
     showToast("Loaded FEN", "ok");
 
-    // If this is not the initial start position, we start running immediately.
     const isInitial =
       String(game.fen()).startsWith("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq -");
     clockReset({ startRunning: !isInitial });
@@ -2796,7 +2586,6 @@
     dock(`⚙️ searchMode = ${searchModeEl.value}`);
   });
 
-  // Update mode info if candN/refineN changes
   candNEl.addEventListener('input', updateModeInfo);
   refineNEl.addEventListener('input', updateModeInfo);
 
@@ -2859,7 +2648,6 @@
     debugFabEl.hidden = true;
   });
 
-  // Ignore noisy extension errors
   window.addEventListener('unhandledrejection', (ev)=>{
     const s = String(ev.reason?.message || ev.reason || '');
     if(s.includes('moz-extension://') || s.includes('lockdown') || s.includes('SES')) return;
@@ -2881,8 +2669,11 @@
   setDockConn("not connected");
   dock("✅ UI ready");
 
-  // New game: 90+30, clock starts only upon first move
+  // FIDE 90+30, clock starts only upon first move
   clockReset({ startRunning: false });
+
+  // ✅ If URL had guid, ensure the share field is correct (already done above, but safe)
+  updateShareLinkUI(getGuidFromUrl());
 })();
 </script>
 </body>
