@@ -280,6 +280,20 @@ Click **Connect** in the UI sidebar.
 - Host controls setup
 - Moves + clocks synced deterministically
 
+### Inviting someone (one link out, one reply back)
+
+1. **Host** clicks **Invite a friend** → the invite link is copied (or use **Share…** on mobile). Send it in any chat and keep the tab open.
+2. **Friend** opens the link → their page builds the reply by itself and shows one button: **Copy reply**. They send it back.
+3. **Host** pastes the reply into *Friend's reply* (accepted on paste, no extra click) — or simply clicks the reply link in the same browser, which hands it to the waiting game tab.
+
+Why one reply is still needed: a direct WebRTC connection needs both sides' session descriptions (network addresses + encryption fingerprints). With no signalling server, the friend's half has to travel back by hand — the copy‑paste approach popularised by Chris Ball's [serverless-webrtc](https://github.com/cjb/serverless-webrtc).
+
+Notes
+- Links are `…/p2pchess.html#join=<code>` and `…#reply=<code>`; codes are `deflate-raw` + base64url (~30% shorter than plain base64). Older plain‑base64 codes are still accepted.
+- An invite works only while the host tab that created it stays open, and for one friend. A reply to an older invite is recognised and rejected with a clear message.
+- The invite link points at the page the host is using, so host it publicly (e.g. GitHub Pages) to invite remote friends; on `localhost` the code part can still be pasted into **Join** on any copy of the page.
+- STUN only (no TURN): some strict corporate / mobile networks cannot connect directly.
+
 ---
 
 ## Debugging
