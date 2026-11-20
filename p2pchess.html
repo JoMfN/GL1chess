@@ -193,6 +193,9 @@
     .btn:active{transform:translateY(1px);}
     .btn.btn-ghost{background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.14);}
     .btn[disabled]{opacity:0.55;cursor:not-allowed;}
+    .btn.on{border-color:rgba(125,211,252,0.75);background:rgba(125,211,252,0.22);}
+    /* Think mode: the board is a local scratch copy, nothing is sent */
+    .board.thinking{outline:2px dashed rgba(125,211,252,0.85);outline-offset:4px;}
     .fen{width:100%;min-height:64px;resize:vertical;border-radius:12px;border:1px solid rgba(255,255,255,0.14);
       background:rgba(0,0,0,0.18);color:rgba(255,255,255,0.92);padding:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;}
     .moves{max-height:240px;overflow:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.12);background:rgba(0,0,0,0.12);}
@@ -294,6 +297,7 @@
     <div class="actions">
       <button id="newGameBtn" class="btn" type="button">New</button>
       <button id="undoBtn" class="btn" type="button">Undo</button>
+      <button id="thinkBtn" class="btn" type="button" hidden title="Try moves on a local board; nothing is sent to your opponent">Think</button>
       <button id="flipBtn" class="btn" type="button">Flip</button>
     </div>
   </header>
@@ -931,6 +935,7 @@
 
   const newGameBtn = document.getElementById('newGameBtn');
   const undoBtn = document.getElementById('undoBtn');
+  const thinkBtn = document.getElementById('thinkBtn');
   const flipBtn = document.getElementById('flipBtn');
 
   const copyFenBtn = document.getElementById('copyFenBtn');
@@ -1092,6 +1097,14 @@
     inviteLink: '',       // host: link to send
     replyLink: '',        // joiner: link to send back
     modalKind: null       // 'join' | 'reply' | null
+  };
+
+  // Think mode (P2P): a local scratch board for trying lines. Moves, undos and
+  // engine calls made while thinking stay on this screen; the live game is kept
+  // in THINK.live and restored on exit. Clocks keep running for the live game.
+  const THINK = {
+    on: false,
+    live: null            // {startFen, moves[]} of the live game when Think started
   };
 
   function p2pIsConnected(){
@@ -1304,6 +1317,7 @@
   }
 
   function clockOnMoveMade(moverColor){
+    if(THINK.on) return; // scratch moves never touch the live clocks
     // Start clocks on FIRST move of the game (no time runs before first move).
     if(!CLOCK.started){
       CLOCK.started = true;
@@ -1379,8 +1393,9 @@
     clockBlackTimeEl.textContent = fmtClock(b);
 
     const canHighlight = CLOCK.started && !isHardGameOver();
-    clockWhiteWrapEl.classList.toggle('active', canHighlight && game.turn()==='w');
-    clockBlackWrapEl.classList.toggle('active', canHighlight && game.turn()==='b');
+    const clockSide = THINK.on ? CLOCK.active : game.turn();
+    clockWhiteWrapEl.classList.toggle('active', canHighlight && clockSide==='w');
+    clockBlackWrapEl.classList.toggle('active', canHighlight && clockSide==='b');
 
     clockWhiteWrapEl.classList.toggle('flag', CLOCK.started && w <= 0);
     clockBlackWrapEl.classList.toggle('flag', CLOCK.started && b <= 0);
@@ -1510,6 +1525,7 @@
   }
 
   function p2pStatusTag(){
+    if(THINK.on) return "thinking — local board, nothing is sent";
     if(p2pIsConnected()){
       const role = P2P.role === 'host' ? 'host' : 'join';
       const me = P2P.myColor ? sideName(P2P.myColor) : '—';
@@ -1667,6 +1683,12 @@
 
     const candidates = getMovesFrom(from).filter(m=>m.to===to);
     if(candidates.length===0) return false;
+
+    // Live P2P game: you only move your own colour. Use Think to try lines.
+    if(p2pIsConnected() && !THINK.on && P2P.myColor && game.turn() !== P2P.myColor){
+      showToast("Not your turn (P2P) — use Think to try moves", "warn");
+      return false;
+    }
 
     const needsPromotion = candidates.some(m=>String(m.flags||'').includes('p'));
     if(needsPromotion){ openPromotionModal(from,to,game.turn()); return false; }
@@ -2379,6 +2401,7 @@
   }
 
   async function maybeAutoPlay(reason="ticker"){
+    if(THINK.on) return;
     if(!engineShouldMoveNow()) return;
     if(thinking) return;
     await runEngineMove({trigger:`auto:${reason}`, force:true});
@@ -2434,7 +2457,7 @@
     if(promotionPending) return null;
 
     // In P2P: suggest only for your own turn
-    if(p2pIsConnected() && P2P.myColor && game.turn() !== P2P.myColor){
+    if(p2pIsConnected() && !THINK.on && P2P.myColor && game.turn() !== P2P.myColor){
       showToast("Not your turn (P2P)", "warn");
       return null;
     }
@@ -3152,15 +3175,34 @@
     return hist.map(m => uciOf(m));
   }
 
+  // The live game as {startFen, moves, ply, fen}; while thinking, rebuilt from THINK.live.
+  function liveGameView(){
+    if(!THINK.on || !THINK.live){
+      return { startFen: START_FEN, moves: historyUciList(), ply: plyCount(), fen: game.fen() };
+    }
+    const g = new Chess();
+    thinkReplayInto(g, THINK.live);
+    return { startFen: THINK.live.startFen, moves: THINK.live.moves.slice(), ply: g.history().length, fen: g.fen() };
+  }
+
+  function thinkReplayInto(g, live){
+    g.reset();
+    if(live.startFen && live.startFen !== DEFAULT_START_FEN) g.load(live.startFen);
+    for(const uci of live.moves){
+      if(!g.move({ from: uci.slice(0,2), to: uci.slice(2,4), promotion: uci.length > 4 ? uci.slice(4) : undefined })) break;
+    }
+  }
+
   function p2pMakeState(reason="state"){
+    const live = liveGameView();
     return {
       v: 1,
       type: "state",
       reason,
-      startFen: START_FEN,
-      moves: historyUciList(),
-      ply: plyCount(),
-      fen: game.fen(),
+      startFen: live.startFen,
+      moves: live.moves,
+      ply: live.ply,
+      fen: live.fen,
       clock: clockSnapshot(),
       hostColor: P2P.hostColor,
       ts: Date.now()
@@ -3704,6 +3746,13 @@
 
   function p2pApplyRemoteState(msg){
     // msg: {startFen, moves[], clock, ply...}
+    if(THINK.on){
+      // The live game moved on: drop the scratch board and show the real position.
+      THINK.on = false;
+      THINK.live = null;
+      dock("💭 think: ended by opponent update");
+      showToast("Opponent update — back to the live game", "warn");
+    }
     P2P.applyingRemote = true;
     try{
       closePromotionModal();
@@ -3817,12 +3866,26 @@
     // Disable setup actions for joiner (host controls setup)
     const joiner = conn && P2P.role === 'join';
     if(newGameBtn) newGameBtn.disabled = joiner;
-    if(undoBtn) undoBtn.disabled = joiner;
-    if(loadFenBtn) loadFenBtn.disabled = joiner;
-    if(pastePgnBtn) pastePgnBtn.disabled = joiner;
+    // No take-backs in a P2P game, for either side: an undo rewrites the
+    // shared game for both players. Undo stays available in local/engine play.
+    if(undoBtn){
+      undoBtn.disabled = conn && !THINK.on;
+      undoBtn.title = (conn && !THINK.on) ? 'Undo is off during a P2P game — use Think to try moves' : '';
+    }
+    if(loadFenBtn) loadFenBtn.disabled = joiner || THINK.on;
+    if(pastePgnBtn) pastePgnBtn.disabled = joiner || THINK.on;
+    if(newGameBtn && THINK.on) newGameBtn.disabled = true;
+
+    // Think: offered during a P2P game; stays visible while on so you can always get back
+    if(thinkBtn){
+      thinkBtn.hidden = !conn && !THINK.on;
+      thinkBtn.textContent = THINK.on ? 'Back to game' : 'Think';
+      thinkBtn.classList.toggle('on', THINK.on);
+    }
+    if(boardEl) boardEl.classList.toggle('thinking', THINK.on);
 
     // In P2P, engine move / suggest only on your turn
-    if(p2pIsConnected() && P2P.myColor){
+    if(p2pIsConnected() && P2P.myColor && !THINK.on){
       const myTurn = game.turn() === P2P.myColor;
       if(engineMoveBtn && !thinking) engineMoveBtn.disabled = !myTurn;
       if(engineSuggestBtn && !thinking) engineSuggestBtn.disabled = !myTurn;
@@ -3848,6 +3911,7 @@
   }
 
   async function maybeAutoSuggest(reason=""){
+    if(THINK.on) return;
     const mode = String(assistModeEl?.value || 'off');
     if(mode === 'off') return;
     if(thinking) return;
@@ -3881,6 +3945,9 @@
   function afterAnyMove(reason){
     // Always clear previous suggestion after the position changes
     clearSuggestion();
+
+    // Think mode: scratch moves are not sent and do not trigger auto-play
+    if(THINK.on) return;
 
     // Broadcast state to peer after local actions (not when applying remote)
     // "move" is the most common; other reasons (new-game, undo, fen-load, pgn-load) also sync.
@@ -3940,6 +4007,7 @@
   // UI actions
   // ---------------------------
   newGameBtn.addEventListener('click', ()=>{
+    if(THINK.on){ showToast("Leave Think first (Back to game)", "warn"); return; }
     if(p2pIsConnected() && P2P.role === 'join'){
       showToast("P2P: only host can start a new game", "warn");
       return;
@@ -3959,8 +4027,8 @@
   });
 
   undoBtn.addEventListener('click', ()=>{
-    if(p2pIsConnected() && P2P.role === 'join'){
-      showToast("P2P: only host can undo", "warn");
+    if(p2pIsConnected() && !THINK.on){
+      showToast("P2P: undo is off during a P2P game — use Think to try moves", "warn");
       return;
     }
 
@@ -3968,8 +4036,11 @@
     const u = game.undo();
     if(!u){ showToast("Nothing to undo", "warn"); return; }
     clearSelection(); clearSuggestion(); renderAll();
-    dock(`↩️ undo | FEN: ${game.fen()}`);
+    dock(`↩️ undo${THINK.on ? ' (think)' : ''} | FEN: ${game.fen()}`);
     showToast("Undid move", "ok");
+
+    // Scratch undo: no clocks, nothing sent
+    if(THINK.on) return;
 
     if(p2pIsConnected()){
       // In P2P, restore clocks from snapshot map (authoritative from last synced state)
@@ -3988,6 +4059,32 @@
     afterAnyMove("undo");
   });
 
+  function thinkEnter(){
+    if(THINK.on) return;
+    if(promotionPending) closePromotionModal();
+    THINK.live = { startFen: START_FEN, moves: historyUciList() };
+    THINK.on = true;
+    clearSelection(); clearSuggestion();
+    dock(`💭 think: local board from ply ${plyCount()} (moves are not sent)`);
+    showToast("Think: try moves for both sides, Undo freely. Nothing is sent.", "ok");
+    renderAll();
+  }
+
+  function thinkExit(){
+    if(!THINK.on) return;
+    const live = THINK.live;
+    THINK.on = false;
+    THINK.live = null;
+    if(promotionPending) closePromotionModal();
+    clearSelection(); clearSuggestion();
+    if(live) thinkReplayInto(game, live);
+    dock(`💭 think: back to live game | FEN: ${game.fen()}`);
+    showToast("Back to the live game", "ok");
+    renderAll();
+  }
+
+  thinkBtn.addEventListener('click', ()=>{ THINK.on ? thinkExit() : thinkEnter(); });
+
   flipBtn.addEventListener('click', ()=>{
     orientation = (orientation==='white') ? 'black' : 'white';
     clearSelection(); buildBoard(); renderAll();
@@ -3997,6 +4094,7 @@
   copyFenBtn.addEventListener('click', ()=>copyText(game.fen()));
   copyPgnBtn.addEventListener('click', ()=>copyText(game.pgn()));
   pastePgnBtn.addEventListener('click', ()=>{
+    if(THINK.on){ showToast("Leave Think first (Back to game)", "warn"); return; }
     if(p2pIsConnected() && P2P.role === 'join'){
       showToast("P2P: only host can load PGN", "warn");
       return;
@@ -4011,6 +4109,7 @@
   });
 
   loadFenBtn.addEventListener('click', ()=>{
+    if(THINK.on){ showToast("Leave Think first (Back to game)", "warn"); return; }
     if(p2pIsConnected() && P2P.role === 'join'){
       showToast("P2P: only host can load FEN", "warn");
       return;
@@ -4043,7 +4142,7 @@
   connectBtn.addEventListener('click', ()=>connectEngine({silent:false}));
 
   engineMoveBtn.addEventListener('click', ()=>{
-    if(p2pIsConnected() && P2P.myColor && game.turn() !== P2P.myColor){
+    if(p2pIsConnected() && !THINK.on && P2P.myColor && game.turn() !== P2P.myColor){
       showToast("Not your turn (P2P)", "warn");
       return;
     }
@@ -4051,7 +4150,7 @@
   });
 
   engineSuggestBtn.addEventListener('click', ()=>{
-    if(p2pIsConnected() && P2P.myColor && game.turn() !== P2P.myColor){
+    if(p2pIsConnected() && !THINK.on && P2P.myColor && game.turn() !== P2P.myColor){
       showToast("Not your turn (P2P)", "warn");
       return;
     }
