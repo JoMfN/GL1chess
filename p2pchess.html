@@ -193,6 +193,9 @@
     .btn:active{transform:translateY(1px);}
     .btn.btn-ghost{background:rgba(255,255,255,0.06);border-color:rgba(255,255,255,0.14);}
     .btn[disabled]{opacity:0.55;cursor:not-allowed;}
+    .btn.on{border-color:rgba(125,211,252,0.75);background:rgba(125,211,252,0.22);}
+    /* Think mode: the board is a local scratch copy, nothing is sent */
+    .board.thinking{outline:2px dashed rgba(125,211,252,0.85);outline-offset:4px;}
     .fen{width:100%;min-height:64px;resize:vertical;border-radius:12px;border:1px solid rgba(255,255,255,0.14);
       background:rgba(0,0,0,0.18);color:rgba(255,255,255,0.92);padding:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;}
     .moves{max-height:240px;overflow:auto;border-radius:12px;border:1px solid rgba(255,255,255,0.12);background:rgba(0,0,0,0.12);}
@@ -206,7 +209,7 @@
       color:rgba(255,255,255,0.92);padding:9px 10px;outline:none;font-size:13px;}
     .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(18px);padding:10px 12px;border-radius:14px;
       border:1px solid rgba(255,255,255,0.16);background:rgba(0,0,0,0.70);color:rgba(255,255,255,0.95);box-shadow:0 10px 40px rgba(0,0,0,0.45);
-      opacity:0;pointer-events:none;transition:opacity .14s ease,transform .14s ease;max-width:min(92vw,520px);text-align:center;font-size:13px;z-index:40;}
+      opacity:0;pointer-events:none;transition:opacity .14s ease,transform .14s ease;max-width:min(92vw,520px);text-align:center;font-size:13px;z-index:100;}
     .toast.show{opacity:1;transform:translateX(-50%) translateY(0);}
     .toast[data-kind="ok"]{border-color:rgba(134,239,172,0.32);}
     .toast[data-kind="warn"]{border-color:rgba(253,224,71,0.35);}
@@ -294,6 +297,7 @@
     <div class="actions">
       <button id="newGameBtn" class="btn" type="button">New</button>
       <button id="undoBtn" class="btn" type="button">Undo</button>
+      <button id="thinkBtn" class="btn" type="button" hidden title="Try moves on a local board; nothing is sent to your opponent">Think</button>
       <button id="flipBtn" class="btn" type="button">Flip</button>
     </div>
   </header>
@@ -462,8 +466,12 @@
       <div class="panel" id="p2pPanel">
         <div class="panel-title">P2P play (serverless)</div>
         <div class="small">
-          Host creates an offer → joiner creates an answer → host uses the answer.
-          Share codes via any chat. Uses WebRTC data channel (no app server).
+          Send a friend one invite link. Their page answers by itself and gives them one reply to send back —
+          you paste it (or just click it) and the game starts. Direct WebRTC, no game server.
+        </div>
+
+        <div id="p2pOffSection" class="row">
+          <button id="p2pQuickInvite" class="btn" type="button">Invite a friend</button>
         </div>
 
         <div class="row">
@@ -487,35 +495,41 @@
 
         <div id="p2pHostSection" hidden>
           <div class="row">
-            <button id="p2pHostMakeOffer" class="btn" type="button">Create offer</button>
-            <button id="p2pCopyHostOffer" class="btn btn-ghost" type="button">Copy offer</button>
+            <button id="p2pHostMakeOffer" class="btn" type="button">New invite link</button>
+            <button id="p2pCopyHostOffer" class="btn btn-ghost" type="button">Copy link</button>
+            <button id="p2pShareHostOffer" class="btn btn-ghost" type="button" hidden>Share…</button>
           </div>
           <label class="field">
-            <span>Offer (send to joiner)</span>
-            <textarea id="p2pHostOffer" class="fen" style="min-height:92px;" spellcheck="false" readonly></textarea>
+            <span>Invite link (send to your friend — keep this tab open)</span>
+            <textarea id="p2pHostOffer" class="fen" style="min-height:64px;" spellcheck="false" readonly></textarea>
           </label>
+          <div id="p2pLocalWarn" class="small" style="margin-top:6px;color:rgba(253,224,71,0.9);" hidden></div>
           <label class="field">
-            <span>Answer (paste from joiner)</span>
-            <textarea id="p2pHostAnswer" class="fen" style="min-height:92px;" spellcheck="false"></textarea>
+            <span>Friend's reply (paste — it is accepted automatically)</span>
+            <textarea id="p2pHostAnswer" class="fen" style="min-height:64px;" spellcheck="false"
+              placeholder="Paste the reply link or code here"></textarea>
           </label>
           <div class="row">
-            <button id="p2pHostSetAnswer" class="btn" type="button">Use answer</button>
+            <button id="p2pPasteReply" class="btn" type="button">Paste reply</button>
+            <button id="p2pHostSetAnswer" class="btn btn-ghost" type="button">Accept</button>
             <button id="p2pDisconnect" class="btn btn-ghost" type="button">Disconnect</button>
           </div>
         </div>
 
         <div id="p2pJoinSection" hidden>
           <label class="field">
-            <span>Offer (paste from host)</span>
-            <textarea id="p2pJoinOffer" class="fen" style="min-height:92px;" spellcheck="false"></textarea>
+            <span>Invite (link or code from the host)</span>
+            <textarea id="p2pJoinOffer" class="fen" style="min-height:64px;" spellcheck="false"
+              placeholder="Opening the invite link fills this in by itself"></textarea>
           </label>
           <div class="row">
-            <button id="p2pJoinMakeAnswer" class="btn" type="button">Create answer</button>
-            <button id="p2pCopyJoinAnswer" class="btn btn-ghost" type="button">Copy answer</button>
+            <button id="p2pJoinMakeAnswer" class="btn btn-ghost" type="button">Create reply</button>
+            <button id="p2pCopyJoinAnswer" class="btn" type="button">Copy reply</button>
+            <button id="p2pShareJoinAnswer" class="btn btn-ghost" type="button" hidden>Share…</button>
           </div>
           <label class="field">
-            <span>Answer (send to host)</span>
-            <textarea id="p2pJoinAnswer" class="fen" style="min-height:92px;" spellcheck="false" readonly></textarea>
+            <span>Your reply (send this back to the host)</span>
+            <textarea id="p2pJoinAnswer" class="fen" style="min-height:64px;" spellcheck="false" readonly></textarea>
           </label>
           <div class="row">
             <button id="p2pDisconnect2" class="btn btn-ghost" type="button">Disconnect</button>
@@ -529,6 +543,21 @@
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<!-- P2P invite / reply card: shown when the page is opened from an invite or reply link -->
+<div id="p2pModal" class="modal" aria-modal="true" role="dialog" style="z-index:90;" hidden>
+  <div class="modal-card">
+    <div id="p2pModalTitle" class="modal-title">Chess invite</div>
+    <div id="p2pModalText" class="small" style="margin-bottom:10px;"></div>
+    <textarea id="p2pModalCode" class="fen" style="min-height:64px;" spellcheck="false" readonly hidden></textarea>
+    <div class="row">
+      <button id="p2pModalCopy" class="btn" type="button" hidden>Copy reply</button>
+      <button id="p2pModalShare" class="btn btn-ghost" type="button" hidden>Share…</button>
+      <button id="p2pModalClose" class="btn btn-ghost" type="button">Close</button>
+    </div>
+    <div id="p2pModalFoot" class="small" style="margin-top:8px;"></div>
+  </div>
+</div>
 
 <div id="promoModal" class="modal" aria-modal="true" role="dialog" hidden>
   <div class="modal-card">
@@ -906,6 +935,7 @@
 
   const newGameBtn = document.getElementById('newGameBtn');
   const undoBtn = document.getElementById('undoBtn');
+  const thinkBtn = document.getElementById('thinkBtn');
   const flipBtn = document.getElementById('flipBtn');
 
   const copyFenBtn = document.getElementById('copyFenBtn');
@@ -952,11 +982,17 @@
   const hostColorFieldEl = document.getElementById('hostColorField');
   const hostColorEl = document.getElementById('hostColor');
 
+  const p2pOffSectionEl = document.getElementById('p2pOffSection');
+  const p2pQuickInviteBtn = document.getElementById('p2pQuickInvite');
+
   const p2pHostSectionEl = document.getElementById('p2pHostSection');
   const p2pHostMakeOfferBtn = document.getElementById('p2pHostMakeOffer');
   const p2pCopyHostOfferBtn = document.getElementById('p2pCopyHostOffer');
+  const p2pShareHostOfferBtn = document.getElementById('p2pShareHostOffer');
   const p2pHostOfferEl = document.getElementById('p2pHostOffer');
+  const p2pLocalWarnEl = document.getElementById('p2pLocalWarn');
   const p2pHostAnswerEl = document.getElementById('p2pHostAnswer');
+  const p2pPasteReplyBtn = document.getElementById('p2pPasteReply');
   const p2pHostSetAnswerBtn = document.getElementById('p2pHostSetAnswer');
   const p2pDisconnectBtn = document.getElementById('p2pDisconnect');
 
@@ -964,9 +1000,19 @@
   const p2pJoinOfferEl = document.getElementById('p2pJoinOffer');
   const p2pJoinMakeAnswerBtn = document.getElementById('p2pJoinMakeAnswer');
   const p2pCopyJoinAnswerBtn = document.getElementById('p2pCopyJoinAnswer');
+  const p2pShareJoinAnswerBtn = document.getElementById('p2pShareJoinAnswer');
   const p2pJoinAnswerEl = document.getElementById('p2pJoinAnswer');
   const p2pDisconnectBtn2 = document.getElementById('p2pDisconnect2');
   const p2pStatusEl = document.getElementById('p2pStatus');
+
+  const p2pModalEl = document.getElementById('p2pModal');
+  const p2pModalTitleEl = document.getElementById('p2pModalTitle');
+  const p2pModalTextEl = document.getElementById('p2pModalText');
+  const p2pModalCodeEl = document.getElementById('p2pModalCode');
+  const p2pModalCopyBtn = document.getElementById('p2pModalCopy');
+  const p2pModalShareBtn = document.getElementById('p2pModalShare');
+  const p2pModalCloseBtn = document.getElementById('p2pModalClose');
+  const p2pModalFootEl = document.getElementById('p2pModalFoot');
 
   // Clocks DOM
   const clockWhiteWrapEl = document.getElementById('clockWhite');
@@ -1044,7 +1090,21 @@
     // clock snapshots by ply for undo in p2p (host only)
     clockByPly: new Map(),
     savedAutoPlay: null,
-    lastSentPly: -1
+    lastSentPly: -1,
+    // invite-link handshake
+    inviteId: null,       // random id tying a reply to the invite it answers
+    inviteDesc: null,     // host offer {type,sdp}, kept so a colour change can re-encode the link
+    inviteLink: '',       // host: link to send
+    replyLink: '',        // joiner: link to send back
+    modalKind: null       // 'join' | 'reply' | null
+  };
+
+  // Think mode (P2P): a local scratch board for trying lines. Moves, undos and
+  // engine calls made while thinking stay on this screen; the live game is kept
+  // in THINK.live and restored on exit. Clocks keep running for the live game.
+  const THINK = {
+    on: false,
+    live: null            // {startFen, moves[]} of the live game when Think started
   };
 
   function p2pIsConnected(){
@@ -1257,6 +1317,7 @@
   }
 
   function clockOnMoveMade(moverColor){
+    if(THINK.on) return; // scratch moves never touch the live clocks
     // Start clocks on FIRST move of the game (no time runs before first move).
     if(!CLOCK.started){
       CLOCK.started = true;
@@ -1332,8 +1393,9 @@
     clockBlackTimeEl.textContent = fmtClock(b);
 
     const canHighlight = CLOCK.started && !isHardGameOver();
-    clockWhiteWrapEl.classList.toggle('active', canHighlight && game.turn()==='w');
-    clockBlackWrapEl.classList.toggle('active', canHighlight && game.turn()==='b');
+    const clockSide = THINK.on ? CLOCK.active : game.turn();
+    clockWhiteWrapEl.classList.toggle('active', canHighlight && clockSide==='w');
+    clockBlackWrapEl.classList.toggle('active', canHighlight && clockSide==='b');
 
     clockWhiteWrapEl.classList.toggle('flag', CLOCK.started && w <= 0);
     clockBlackWrapEl.classList.toggle('flag', CLOCK.started && b <= 0);
@@ -1463,6 +1525,7 @@
   }
 
   function p2pStatusTag(){
+    if(THINK.on) return "thinking — local board, nothing is sent";
     if(p2pIsConnected()){
       const role = P2P.role === 'host' ? 'host' : 'join';
       const me = P2P.myColor ? sideName(P2P.myColor) : '—';
@@ -1620,6 +1683,12 @@
 
     const candidates = getMovesFrom(from).filter(m=>m.to===to);
     if(candidates.length===0) return false;
+
+    // Live P2P game: you only move your own colour. Use Think to try lines.
+    if(p2pIsConnected() && !THINK.on && P2P.myColor && game.turn() !== P2P.myColor){
+      showToast("Not your turn (P2P) — use Think to try moves", "warn");
+      return false;
+    }
 
     const needsPromotion = candidates.some(m=>String(m.flags||'').includes('p'));
     if(needsPromotion){ openPromotionModal(from,to,game.turn()); return false; }
@@ -2332,6 +2401,7 @@
   }
 
   async function maybeAutoPlay(reason="ticker"){
+    if(THINK.on) return;
     if(!engineShouldMoveNow()) return;
     if(thinking) return;
     await runEngineMove({trigger:`auto:${reason}`, force:true});
@@ -2387,7 +2457,7 @@
     if(promotionPending) return null;
 
     // In P2P: suggest only for your own turn
-    if(p2pIsConnected() && P2P.myColor && game.turn() !== P2P.myColor){
+    if(p2pIsConnected() && !THINK.on && P2P.myColor && game.turn() !== P2P.myColor){
       showToast("Not your turn (P2P)", "warn");
       return null;
     }
@@ -3105,15 +3175,34 @@
     return hist.map(m => uciOf(m));
   }
 
+  // The live game as {startFen, moves, ply, fen}; while thinking, rebuilt from THINK.live.
+  function liveGameView(){
+    if(!THINK.on || !THINK.live){
+      return { startFen: START_FEN, moves: historyUciList(), ply: plyCount(), fen: game.fen() };
+    }
+    const g = new Chess();
+    thinkReplayInto(g, THINK.live);
+    return { startFen: THINK.live.startFen, moves: THINK.live.moves.slice(), ply: g.history().length, fen: g.fen() };
+  }
+
+  function thinkReplayInto(g, live){
+    g.reset();
+    if(live.startFen && live.startFen !== DEFAULT_START_FEN) g.load(live.startFen);
+    for(const uci of live.moves){
+      if(!g.move({ from: uci.slice(0,2), to: uci.slice(2,4), promotion: uci.length > 4 ? uci.slice(4) : undefined })) break;
+    }
+  }
+
   function p2pMakeState(reason="state"){
+    const live = liveGameView();
     return {
       v: 1,
       type: "state",
       reason,
-      startFen: START_FEN,
-      moves: historyUciList(),
-      ply: plyCount(),
-      fen: game.fen(),
+      startFen: live.startFen,
+      moves: live.moves,
+      ply: live.ply,
+      fen: live.fen,
       clock: clockSnapshot(),
       hostColor: P2P.hostColor,
       ts: Date.now()
@@ -3141,25 +3230,161 @@
     return ok;
   }
 
-  function p2pDecodeSignal(text){
-    const s = String(text||'').trim();
-    if(!s) return null;
-    try{
-      const json = atob(s);
-      return JSON.parse(json);
-    }catch(_){
-      try{
-        // allow raw JSON
-        return JSON.parse(s);
-      }catch(e){
-        return null;
-      }
-    }
+  // ---------------------------
+  // Signalling codes & links
+  // ---------------------------
+  // WebRTC needs both peers' session descriptions (SDP: addresses, keys) before a
+  // direct channel can open. Without a signalling server they travel by hand —
+  // the copy‑paste approach popularised by Chris Ball's "serverless-webrtc" (2013).
+  // A round trip cannot be avoided, but it can shrink to: host sends ONE link,
+  // friend sends ONE reply back. Everything else happens in the pages.
+  //
+  // Code format: "z" + base64url(deflate-raw(JSON))   (≈ half the size, URL-safe)
+  //              "j" + base64url(JSON)                 (browsers without CompressionStream)
+  // Still accepted: legacy plain-base64 JSON codes and raw JSON.
+  const P2P_KEY_INVITE = 'join';
+  const P2P_KEY_REPLY = 'reply';
+
+  function p2pB64urlFromBytes(u8){
+    let s = '';
+    for(let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+    return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  }
+  function p2pBytesFromB64url(s){
+    s = s.replace(/-/g,'+').replace(/_/g,'/');
+    while(s.length % 4) s += '=';
+    const bin = atob(s);
+    const u8 = new Uint8Array(bin.length);
+    for(let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    return u8;
   }
 
-  function p2pEncodeSignal(obj){
-    return btoa(JSON.stringify(obj));
+  async function p2pEncodeSignal(obj){
+    const json = JSON.stringify(obj);
+    if(typeof CompressionStream === 'function'){
+      try{
+        const stream = new Blob([json]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+        const buf = new Uint8Array(await new Response(stream).arrayBuffer());
+        return 'z' + p2pB64urlFromBytes(buf);
+      }catch(_){}
+    }
+    return 'j' + p2pB64urlFromBytes(new TextEncoder().encode(json));
   }
+
+  // Accepts a full link (…#join=CODE / …#reply=CODE), a bare code, or raw JSON.
+  function p2pExtractCode(text){
+    let s = String(text || '').trim();
+    if(!s) return '';
+    if(s[0] === '{') return s; // raw JSON (whitespace inside is meaningful)
+    s = s.replace(/\s+/g, ''); // chat apps like to wrap long links
+    const m = s.match(/[#&?](?:join|reply|invite|offer|answer)=([^&#]+)/i);
+    if(m) s = m[1];
+    try{ s = decodeURIComponent(s); }catch(_){}
+    return s;
+  }
+
+  async function p2pDecodeSignal(text){
+    const s = p2pExtractCode(text);
+    if(!s) return null;
+    try{
+      if(s[0] === 'z' && typeof DecompressionStream === 'function'){
+        const stream = new Blob([p2pBytesFromB64url(s.slice(1))]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+        return JSON.parse(await new Response(stream).text());
+      }
+      if(s[0] === 'j') return JSON.parse(new TextDecoder().decode(p2pBytesFromB64url(s.slice(1))));
+    }catch(_){}
+    try{ return JSON.parse(atob(s)); }catch(_){}   // legacy v1 code
+    try{ return JSON.parse(s); }catch(_){}         // raw JSON
+    return null;
+  }
+
+  function p2pPageUrl(){
+    // Same page, same query (e.g. custom RPC params), fresh hash.
+    return String(location.href).split('#')[0];
+  }
+  function p2pMakeLink(key, code){
+    return `${p2pPageUrl()}#${key}=${code}`;
+  }
+  function p2pIsLocalPage(){
+    const h = String(location.hostname || '');
+    return location.protocol === 'file:' || h === 'localhost' || h === '[::1]' || h === '::1' ||
+           /^127\./.test(h) || h.endsWith('.local');
+  }
+  function p2pRandomId(){
+    const u8 = new Uint8Array(6);
+    crypto.getRandomValues(u8);
+    return p2pB64urlFromBytes(u8);
+  }
+  function p2pClearHash(){
+    if(!location.hash) return;
+    try{ history.replaceState(null, '', p2pPageUrl()); }catch(_){}
+  }
+
+  // Copy text that is still being produced, without losing the click's user
+  // gesture (Safari/Firefox only allow clipboard writes right after a click).
+  async function p2pCopyWhenReady(textPromise){
+    try{
+      if(window.ClipboardItem && navigator.clipboard && navigator.clipboard.write){
+        const blobPromise = Promise.resolve(textPromise).then(t => {
+          if(!t) throw new Error('nothing to copy');
+          return new Blob([t], { type: 'text/plain' });
+        });
+        await navigator.clipboard.write([ new ClipboardItem({ 'text/plain': blobPromise }) ]);
+        return true;
+      }
+    }catch(_){}
+    try{
+      const t = await textPromise;
+      if(!t) return false;
+      await navigator.clipboard.writeText(t);
+      return true;
+    }catch(_){}
+    return false;
+  }
+
+  async function p2pShare(url, text){
+    if(!url) return;
+    if(navigator.share){
+      try{ await navigator.share({ title: 'GL1 chess', text, url }); return; }
+      catch(e){ if(e && e.name === 'AbortError') return; }
+    }
+    copyText(url);
+  }
+
+  async function p2pPasteFromClipboard(){
+    try{
+      const t = await navigator.clipboard.readText();
+      if(t) return t;
+    }catch(_){}
+    showToast('Paste into the box with Ctrl+V / long-press', 'warn');
+    p2pHostAnswerEl.focus();
+    return '';
+  }
+
+  // ---------------------------
+  // P2P modal (invite / reply landing card)
+  // ---------------------------
+  function p2pShowModal({ kind, title, text, code = '', copyLabel = 'Copy reply', foot = '' }){
+    P2P.modalKind = kind;
+    p2pModalTitleEl.textContent = title;
+    p2pModalTextEl.textContent = text;
+    p2pModalCodeEl.value = code;
+    p2pModalCodeEl.hidden = !code;
+    p2pModalCopyBtn.hidden = !code;
+    p2pModalCopyBtn.textContent = copyLabel;
+    p2pModalShareBtn.hidden = !code || !navigator.share;
+    p2pModalFootEl.textContent = foot;
+    p2pModalEl.hidden = false;
+  }
+  function p2pHideModal(){
+    p2pModalEl.hidden = true;
+    P2P.modalKind = null;
+  }
+
+  // ---------------------------
+  // Same-browser delivery of a clicked reply link to the waiting host tab
+  // ---------------------------
+  const P2P_BC = ('BroadcastChannel' in window) ? new BroadcastChannel('gl1chess-p2p') : null;
 
   function p2pWaitIceComplete(pc){
     if(!pc) return Promise.resolve();
@@ -3178,8 +3403,10 @@
   }
 
   function p2pClose(reason="closed"){
-    try{ if(P2P.dc) P2P.dc.close(); }catch(_){}
-    try{ if(P2P.pc) P2P.pc.close(); }catch(_){}
+    // Detach first: a closing channel fires onclose later, and that late
+    // callback must not tear down a connection created after this one.
+    try{ if(P2P.dc){ P2P.dc.onclose = P2P.dc.onerror = P2P.dc.onmessage = P2P.dc.onopen = null; P2P.dc.close(); } }catch(_){}
+    try{ if(P2P.pc){ P2P.pc.onconnectionstatechange = P2P.pc.oniceconnectionstatechange = P2P.pc.ondatachannel = null; P2P.pc.close(); } }catch(_){}
     P2P.pc = null;
     P2P.dc = null;
     P2P.connected = false;
@@ -3188,6 +3415,13 @@
     P2P.peerColor = null;
     P2P.applyingRemote = false;
     P2P.lastSentPly = -1;
+    P2P.inviteId = null;
+    P2P.inviteDesc = null;
+    P2P.inviteLink = '';
+    P2P.replyLink = '';
+    if(p2pHostOfferEl) p2pHostOfferEl.value = '';
+    if(p2pHostAnswerEl) p2pHostAnswerEl.value = '';
+    if(p2pJoinAnswerEl) p2pJoinAnswerEl.value = '';
 
     // restore autoplay selector if we locked it
     if(autoPlayEl){
@@ -3222,7 +3456,10 @@
       }
 
       dock(`🤝 p2p connected | role=${P2P.role} my=${P2P.myColor} hostColor=${P2P.hostColor}`);
-      showToast(`P2P connected (${P2P.role} as ${sideName(P2P.myColor)})`, 'ok');
+      showToast(`P2P connected — you play ${sideName(P2P.myColor)}`, 'ok');
+      // The invite/reply link has done its job; a reload should not reuse it.
+      p2pClearHash();
+      if(P2P.modalKind === 'join') p2pHideModal();
 
       // Host sends sync state immediately
       if(P2P.role === 'host'){
@@ -3237,6 +3474,7 @@
     };
 
     dc.onclose = () => {
+      if(P2P.dc !== dc) return; // stale channel from an earlier attempt
       showToast("P2P disconnected", "warn");
       p2pClose("channel closed");
     };
@@ -3305,51 +3543,101 @@
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
     await p2pWaitIceComplete(pc);
+    if(P2P.pc !== pc) return ''; // superseded by another click / mode change
 
-    const pkg = { v:1, desc: pc.localDescription, hostColor: P2P.hostColor };
-    const code = p2pEncodeSignal(pkg);
-    p2pHostOfferEl.value = code;
+    P2P.inviteId = p2pRandomId();
+    P2P.inviteDesc = { type: pc.localDescription.type, sdp: pc.localDescription.sdp };
+    await p2pHostEncodeInvite();
 
-    dock("📤 p2p host offer created");
-    showToast("Offer created — send to joiner", "ok");
+    dock(`📤 p2p invite created (${P2P.inviteLink.length} chars)`);
     updateP2PUI();
+    return P2P.inviteLink;
   }
 
-  async function p2pHostUseAnswer(){
-    const pc = P2P.pc;
-    if(!pc){
-      showToast("Create an offer first", "warn");
-      return;
+  // (Re)build the invite link from the stored offer — also used when the host
+  // switches colour before the friend has answered.
+  async function p2pHostEncodeInvite(){
+    if(!P2P.inviteDesc) return '';
+    const code = await p2pEncodeSignal({ v:2, id: P2P.inviteId, desc: P2P.inviteDesc, hostColor: P2P.hostColor });
+    P2P.inviteLink = p2pMakeLink(P2P_KEY_INVITE, code);
+    p2pHostOfferEl.value = P2P.inviteLink;
+    return P2P.inviteLink;
+  }
+
+  // One click: switch to Host if needed, build the invite, put it on the clipboard.
+  function p2pInviteClicked(){
+    if(p2pModeEl.value !== 'host'){
+      p2pModeEl.value = 'host';
+      onP2PModeChanged();
     }
-    const pkg = p2pDecodeSignal(p2pHostAnswerEl.value);
+    const linkPromise = p2pHostCreateOffer().catch(e => {
+      setError(e, "p2pHostCreateOffer");
+      showToast(`Invite failed: ${e?.message||e}`, "error");
+      return '';
+    });
+    p2pCopyWhenReady(linkPromise).then(async ok => {
+      const link = await linkPromise;
+      if(!link) return;
+      showToast(ok ? 'Invite link copied — send it to your friend' : 'Invite ready — tap “Copy link”', 'ok');
+    });
+  }
+
+  // Returns true when the reply was applied.
+  async function p2pHostUseAnswer(text, { quiet = false } = {}){
+    const say = (msg, kind) => { if(!quiet) showToast(msg, kind); };
+    const pc = P2P.pc;
+    if(!pc || P2P.role !== 'host'){
+      say("Create an invite first", "warn");
+      return false;
+    }
+    const pkg = await p2pDecodeSignal(text);
     if(!pkg || !pkg.desc){
-      showToast("Invalid answer code", "error");
-      return;
+      say("That doesn't look like a reply code", "error");
+      return false;
+    }
+    if(pkg.desc.type === 'offer'){
+      say("That's an invite link — send it to your friend; paste their reply here", "warn");
+      return false;
+    }
+    if(pkg.id && P2P.inviteId && pkg.id !== P2P.inviteId){
+      say("This reply answers an older invite — ask your friend to open your newest link", "warn");
+      return false;
+    }
+    if(pc.signalingState !== 'have-local-offer'){
+      say(p2pIsConnected() ? "Already connected" : "This invite already received a reply", "warn");
+      return false;
     }
     try{
       await pc.setRemoteDescription(pkg.desc);
-      dock("📥 p2p host setRemoteDescription(answer)");
-      showToast("Answer applied — connecting…", "ok");
+      dock("📥 p2p host accepted reply");
+      showToast("Reply accepted — connecting…", "ok");
+      updateP2PUI();
+      return true;
     }catch(e){
       setError(e, "p2pHostUseAnswer");
-      showToast(`Use answer failed: ${e?.message||e}`, "error");
+      say(`Accept failed: ${e?.message||e}`, "error");
+      return false;
     }
   }
 
+  // Joiner: build the reply from an invite (link or code). Returns the reply link.
   async function p2pJoinCreateAnswer(){
     p2pClose("restart join");
     P2P.mode = "join";
     P2P.role = "join";
 
-    const offerPkg = p2pDecodeSignal(p2pJoinOfferEl.value);
-    if(!offerPkg || !offerPkg.desc){
-      showToast("Invalid offer code", "error");
-      return;
+    const offerPkg = await p2pDecodeSignal(p2pJoinOfferEl.value);
+    if(!offerPkg || !offerPkg.desc || offerPkg.desc.type !== 'offer'){
+      showToast(offerPkg?.desc?.type === 'answer'
+        ? "That's a reply code — it belongs in the host's page"
+        : "That doesn't look like an invite", "error");
+      return '';
     }
 
     P2P.hostColor = (offerPkg.hostColor === 'b') ? 'b' : 'w';
     P2P.peerColor = P2P.hostColor;
     P2P.myColor = (P2P.hostColor === 'w') ? 'b' : 'w';
+    P2P.inviteId = offerPkg.id || null;
 
     const pc = p2pCreatePeerConnection();
     P2P.pc = pc;
@@ -3363,22 +3651,108 @@
       const ans = await pc.createAnswer();
       await pc.setLocalDescription(ans);
       await p2pWaitIceComplete(pc);
+      if(P2P.pc !== pc) return '';
 
-      const pkg = { v:1, desc: pc.localDescription };
-      const code = p2pEncodeSignal(pkg);
-      p2pJoinAnswerEl.value = code;
+      const desc = { type: pc.localDescription.type, sdp: pc.localDescription.sdp };
+      const code = await p2pEncodeSignal({ v:2, id: P2P.inviteId, desc });
+      P2P.replyLink = p2pMakeLink(P2P_KEY_REPLY, code);
+      p2pJoinAnswerEl.value = P2P.replyLink;
 
-      dock("📤 p2p join answer created");
-      showToast("Answer created — send to host", "ok");
+      dock(`📤 p2p reply created (${P2P.replyLink.length} chars)`);
       updateP2PUI();
+      return P2P.replyLink;
     }catch(e){
       setError(e, "p2pJoinCreateAnswer");
-      showToast(`Create answer failed: ${e?.message||e}`, "error");
+      showToast(`Creating the reply failed: ${e?.message||e}`, "error");
+      return '';
     }
+  }
+
+  // ---------------------------
+  // Landing from a link (#join=… or #reply=…)
+  // ---------------------------
+  async function p2pHandleInviteLink(hash){
+    // Friend opened the host's invite: answer it right away, show one button.
+    if(p2pModeEl.value !== 'join'){
+      p2pModeEl.value = 'join';
+      onP2PModeChanged();
+    }
+    p2pJoinOfferEl.value = hash;
+    p2pShowModal({ kind:'join', title:'Chess invite', text:'Preparing your reply…' });
+    const link = await p2pJoinCreateAnswer();
+    if(!link){
+      p2pShowModal({ kind:'join', title:'Chess invite',
+        text:'This invite could not be read. Ask your host for a new link.' });
+      return;
+    }
+    p2pShowModal({
+      kind: 'join',
+      title: `You're invited — you play ${sideName(P2P.myColor)}`,
+      text: 'Send this reply back to whoever invited you (same chat is fine). The game starts as soon as they accept it.',
+      code: link,
+      foot: 'Keep this page open while you wait.'
+    });
+  }
+
+  async function p2pHandleReplyLink(hash){
+    const pkg = await p2pDecodeSignal(hash);
+    if(!pkg || !pkg.desc || pkg.desc.type !== 'answer'){
+      showToast("This reply link could not be read", "error");
+      return;
+    }
+    // Is THIS tab the waiting host? (link pasted into its own address bar)
+    if(P2P.role === 'host' && P2P.pc && P2P.pc.signalingState === 'have-local-offer'){
+      p2pHostAnswerEl.value = hash;
+      if(await p2pHostUseAnswer(hash)) p2pClearHash();
+      return;
+    }
+    // Otherwise hand it to the waiting host tab in this browser.
+    p2pShowModal({ kind:'reply', title:'Delivering reply…', text:'Looking for your open game tab…' });
+    const delivered = await new Promise(resolve => {
+      if(!P2P_BC){ resolve(false); return; }
+      const timer = setTimeout(() => { P2P_BC.removeEventListener('message', onAck); resolve(false); }, 1500);
+      function onAck(ev){
+        const m = ev.data;
+        if(m && m.type === 'reply-ack' && m.id === (pkg.id || null) && m.ok){
+          clearTimeout(timer);
+          P2P_BC.removeEventListener('message', onAck);
+          resolve(true);
+        }
+      }
+      P2P_BC.addEventListener('message', onAck);
+      P2P_BC.postMessage({ type:'reply', id: pkg.id || null, code: p2pExtractCode(hash) });
+    });
+    p2pClearHash();
+    if(delivered){
+      p2pShowModal({ kind:'reply', title:'Reply delivered ✓',
+        text:'Your game tab accepted it and is connecting. You can close this tab.' });
+      setTimeout(() => { try{ window.close(); }catch(_){} }, 700);
+    } else {
+      p2pShowModal({
+        kind: 'reply',
+        title: 'Paste this into your game tab',
+        text: "No open game tab waiting for this reply was found in this browser (chat apps sometimes open links in their own browser). Copy it and paste it into the tab where you created the invite.",
+        code: p2pExtractCode(hash),
+        copyLabel: 'Copy reply'
+      });
+    }
+  }
+
+  function p2pHandleLocationHash(){
+    const h = String(location.hash || '');
+    if(new RegExp(`[#&]${P2P_KEY_INVITE}=`).test(h)) return p2pHandleInviteLink(h);
+    if(new RegExp(`[#&]${P2P_KEY_REPLY}=`).test(h)) return p2pHandleReplyLink(h);
   }
 
   function p2pApplyRemoteState(msg){
     // msg: {startFen, moves[], clock, ply...}
+    if(THINK.on){
+      // The live game moved on: drop the scratch board and show the real position.
+      THINK.on = false;
+      THINK.live = null;
+      dock("💭 think: ended by opponent update");
+      showToast("Opponent update — back to the live game", "warn");
+    }
     P2P.applyingRemote = true;
     try{
       closePromotionModal();
@@ -3446,19 +3820,44 @@
     const isJoin = mode === 'join';
 
     if(hostColorFieldEl) hostColorFieldEl.hidden = !isHost;
+    if(p2pOffSectionEl) p2pOffSectionEl.hidden = isHost || isJoin;
     if(p2pHostSectionEl) p2pHostSectionEl.hidden = !isHost;
     if(p2pJoinSectionEl) p2pJoinSectionEl.hidden = !isJoin;
 
     const conn = p2pIsConnected();
     const role = P2P.role;
+    const pc = P2P.pc;
+    const failed = !!pc && (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed');
+    const hasShare = !!navigator.share;
+
+    if(p2pShareHostOfferBtn) p2pShareHostOfferBtn.hidden = !hasShare || !P2P.inviteLink;
+    if(p2pShareJoinAnswerBtn) p2pShareJoinAnswerBtn.hidden = !hasShare || !P2P.replyLink;
+    if(p2pHostMakeOfferBtn) p2pHostMakeOfferBtn.textContent = P2P.inviteLink ? 'New invite link' : 'Create invite link';
+    if(p2pLocalWarnEl){
+      const warn = isHost && !conn && p2pIsLocalPage();
+      p2pLocalWarnEl.hidden = !warn;
+      if(warn) p2pLocalWarnEl.textContent =
+        'This page runs locally, so the link only opens on this computer. For a remote friend, serve the page publicly ' +
+        '(e.g. GitHub Pages) — or they paste the part after “#join=” into Join on any copy of the page.';
+    }
 
     if(p2pStatusEl){
       if(conn){
         p2pStatusEl.textContent = `Connected ✓ — You are ${sideName(P2P.myColor)} (${role}).`;
+      } else if(failed){
+        p2pStatusEl.textContent = `Connection failed — the two networks could not reach each other directly. Try a new invite, or another network (e.g. phone hotspot).`;
       } else if(isHost){
-        p2pStatusEl.textContent = `Host: create an offer, send it to the joiner, then paste their answer and click “Use answer”.`;
+        if(!P2P.inviteLink){
+          p2pStatusEl.textContent = `Create an invite link and send it to your friend.`;
+        } else if(pc && pc.signalingState === 'have-local-offer'){
+          p2pStatusEl.textContent = `Invite ready — waiting for your friend's reply. Paste it above, or just click their reply link in this browser.`;
+        } else {
+          p2pStatusEl.textContent = `Reply accepted — connecting…`;
+        }
       } else if(isJoin){
-        p2pStatusEl.textContent = `Join: paste the host offer, click “Create answer”, then send the answer back to the host.`;
+        p2pStatusEl.textContent = P2P.replyLink
+          ? `Reply ready — send it to your host and keep this page open.`
+          : `Open the invite link your host sent you, or paste it above and click “Create reply”.`;
       } else {
         p2pStatusEl.textContent = `Off (local).`;
       }
@@ -3467,12 +3866,26 @@
     // Disable setup actions for joiner (host controls setup)
     const joiner = conn && P2P.role === 'join';
     if(newGameBtn) newGameBtn.disabled = joiner;
-    if(undoBtn) undoBtn.disabled = joiner;
-    if(loadFenBtn) loadFenBtn.disabled = joiner;
-    if(pastePgnBtn) pastePgnBtn.disabled = joiner;
+    // No take-backs in a P2P game, for either side: an undo rewrites the
+    // shared game for both players. Undo stays available in local/engine play.
+    if(undoBtn){
+      undoBtn.disabled = conn && !THINK.on;
+      undoBtn.title = (conn && !THINK.on) ? 'Undo is off during a P2P game — use Think to try moves' : '';
+    }
+    if(loadFenBtn) loadFenBtn.disabled = joiner || THINK.on;
+    if(pastePgnBtn) pastePgnBtn.disabled = joiner || THINK.on;
+    if(newGameBtn && THINK.on) newGameBtn.disabled = true;
+
+    // Think: offered during a P2P game; stays visible while on so you can always get back
+    if(thinkBtn){
+      thinkBtn.hidden = !conn && !THINK.on;
+      thinkBtn.textContent = THINK.on ? 'Back to game' : 'Think';
+      thinkBtn.classList.toggle('on', THINK.on);
+    }
+    if(boardEl) boardEl.classList.toggle('thinking', THINK.on);
 
     // In P2P, engine move / suggest only on your turn
-    if(p2pIsConnected() && P2P.myColor){
+    if(p2pIsConnected() && P2P.myColor && !THINK.on){
       const myTurn = game.turn() === P2P.myColor;
       if(engineMoveBtn && !thinking) engineMoveBtn.disabled = !myTurn;
       if(engineSuggestBtn && !thinking) engineSuggestBtn.disabled = !myTurn;
@@ -3498,6 +3911,7 @@
   }
 
   async function maybeAutoSuggest(reason=""){
+    if(THINK.on) return;
     const mode = String(assistModeEl?.value || 'off');
     if(mode === 'off') return;
     if(thinking) return;
@@ -3531,6 +3945,9 @@
   function afterAnyMove(reason){
     // Always clear previous suggestion after the position changes
     clearSuggestion();
+
+    // Think mode: scratch moves are not sent and do not trigger auto-play
+    if(THINK.on) return;
 
     // Broadcast state to peer after local actions (not when applying remote)
     // "move" is the most common; other reasons (new-game, undo, fen-load, pgn-load) also sync.
@@ -3590,6 +4007,7 @@
   // UI actions
   // ---------------------------
   newGameBtn.addEventListener('click', ()=>{
+    if(THINK.on){ showToast("Leave Think first (Back to game)", "warn"); return; }
     if(p2pIsConnected() && P2P.role === 'join'){
       showToast("P2P: only host can start a new game", "warn");
       return;
@@ -3609,8 +4027,8 @@
   });
 
   undoBtn.addEventListener('click', ()=>{
-    if(p2pIsConnected() && P2P.role === 'join'){
-      showToast("P2P: only host can undo", "warn");
+    if(p2pIsConnected() && !THINK.on){
+      showToast("P2P: undo is off during a P2P game — use Think to try moves", "warn");
       return;
     }
 
@@ -3618,8 +4036,11 @@
     const u = game.undo();
     if(!u){ showToast("Nothing to undo", "warn"); return; }
     clearSelection(); clearSuggestion(); renderAll();
-    dock(`↩️ undo | FEN: ${game.fen()}`);
+    dock(`↩️ undo${THINK.on ? ' (think)' : ''} | FEN: ${game.fen()}`);
     showToast("Undid move", "ok");
+
+    // Scratch undo: no clocks, nothing sent
+    if(THINK.on) return;
 
     if(p2pIsConnected()){
       // In P2P, restore clocks from snapshot map (authoritative from last synced state)
@@ -3638,6 +4059,32 @@
     afterAnyMove("undo");
   });
 
+  function thinkEnter(){
+    if(THINK.on) return;
+    if(promotionPending) closePromotionModal();
+    THINK.live = { startFen: START_FEN, moves: historyUciList() };
+    THINK.on = true;
+    clearSelection(); clearSuggestion();
+    dock(`💭 think: local board from ply ${plyCount()} (moves are not sent)`);
+    showToast("Think: try moves for both sides, Undo freely. Nothing is sent.", "ok");
+    renderAll();
+  }
+
+  function thinkExit(){
+    if(!THINK.on) return;
+    const live = THINK.live;
+    THINK.on = false;
+    THINK.live = null;
+    if(promotionPending) closePromotionModal();
+    clearSelection(); clearSuggestion();
+    if(live) thinkReplayInto(game, live);
+    dock(`💭 think: back to live game | FEN: ${game.fen()}`);
+    showToast("Back to the live game", "ok");
+    renderAll();
+  }
+
+  thinkBtn.addEventListener('click', ()=>{ THINK.on ? thinkExit() : thinkEnter(); });
+
   flipBtn.addEventListener('click', ()=>{
     orientation = (orientation==='white') ? 'black' : 'white';
     clearSelection(); buildBoard(); renderAll();
@@ -3647,6 +4094,7 @@
   copyFenBtn.addEventListener('click', ()=>copyText(game.fen()));
   copyPgnBtn.addEventListener('click', ()=>copyText(game.pgn()));
   pastePgnBtn.addEventListener('click', ()=>{
+    if(THINK.on){ showToast("Leave Think first (Back to game)", "warn"); return; }
     if(p2pIsConnected() && P2P.role === 'join'){
       showToast("P2P: only host can load PGN", "warn");
       return;
@@ -3661,6 +4109,7 @@
   });
 
   loadFenBtn.addEventListener('click', ()=>{
+    if(THINK.on){ showToast("Leave Think first (Back to game)", "warn"); return; }
     if(p2pIsConnected() && P2P.role === 'join'){
       showToast("P2P: only host can load FEN", "warn");
       return;
@@ -3693,7 +4142,7 @@
   connectBtn.addEventListener('click', ()=>connectEngine({silent:false}));
 
   engineMoveBtn.addEventListener('click', ()=>{
-    if(p2pIsConnected() && P2P.myColor && game.turn() !== P2P.myColor){
+    if(p2pIsConnected() && !THINK.on && P2P.myColor && game.turn() !== P2P.myColor){
       showToast("Not your turn (P2P)", "warn");
       return;
     }
@@ -3701,7 +4150,7 @@
   });
 
   engineSuggestBtn.addEventListener('click', ()=>{
-    if(p2pIsConnected() && P2P.myColor && game.turn() !== P2P.myColor){
+    if(p2pIsConnected() && !THINK.on && P2P.myColor && game.turn() !== P2P.myColor){
       showToast("Not your turn (P2P)", "warn");
       return;
     }
@@ -3822,37 +4271,93 @@
   }
 
   p2pModeEl.addEventListener('change', onP2PModeChanged);
-  hostColorEl.addEventListener('change', ()=>{
+  hostColorEl.addEventListener('change', async ()=>{
     if(p2pModeEl.value === 'host' && !p2pIsConnected()){
       P2P.hostColor = (String(hostColorEl.value||'w') === 'b') ? 'b' : 'w';
+      P2P.myColor = P2P.hostColor;
+      P2P.peerColor = (P2P.hostColor === 'w') ? 'b' : 'w';
+      if(P2P.inviteDesc){
+        await p2pHostEncodeInvite();
+        showToast('Invite link updated for the new colour — send this one', 'ok');
+      }
       updateP2PUI();
     }
   });
 
-  p2pHostMakeOfferBtn.addEventListener('click', ()=>{
-    if(p2pModeEl.value !== 'host'){
-      showToast("Set mode to Host first", "warn");
-      return;
-    }
-    p2pHostCreateOffer();
+  p2pQuickInviteBtn.addEventListener('click', p2pInviteClicked);
+  p2pHostMakeOfferBtn.addEventListener('click', p2pInviteClicked);
+  p2pCopyHostOfferBtn.addEventListener('click', ()=>{
+    if(!P2P.inviteLink){ p2pInviteClicked(); return; }
+    copyText(P2P.inviteLink);
   });
-  p2pCopyHostOfferBtn.addEventListener('click', ()=>copyText(p2pHostOfferEl.value||""));
-  p2pHostSetAnswerBtn.addEventListener('click', ()=>{
-    if(p2pModeEl.value !== 'host'){
-      showToast("Set mode to Host first", "warn");
-      return;
-    }
-    p2pHostUseAnswer();
+  p2pShareHostOfferBtn.addEventListener('click', ()=>p2pShare(P2P.inviteLink, 'Play chess with me — open this link:'));
+
+  // Accept the reply as soon as something valid is pasted / typed.
+  let p2pReplyTimer = null;
+  p2pHostAnswerEl.addEventListener('input', ()=>{
+    clearTimeout(p2pReplyTimer);
+    p2pReplyTimer = setTimeout(async ()=>{
+      const t = p2pHostAnswerEl.value;
+      if(!t.trim()) return;
+      const pkg = await p2pDecodeSignal(t);
+      if(pkg && pkg.desc) p2pHostUseAnswer(t);   // loud: user wants feedback
+    }, 150);
   });
+  p2pPasteReplyBtn.addEventListener('click', async ()=>{
+    const t = await p2pPasteFromClipboard();
+    if(!t) return;
+    p2pHostAnswerEl.value = t;
+    p2pHostUseAnswer(t);
+  });
+  p2pHostSetAnswerBtn.addEventListener('click', ()=>p2pHostUseAnswer(p2pHostAnswerEl.value));
 
   p2pJoinMakeAnswerBtn.addEventListener('click', ()=>{
     if(p2pModeEl.value !== 'join'){
-      showToast("Set mode to Join first", "warn");
-      return;
+      p2pModeEl.value = 'join';
+      onP2PModeChanged();
     }
-    p2pJoinCreateAnswer();
+    p2pJoinCreateAnswer().then(link => { if(link) showToast('Reply ready — send it to your host', 'ok'); });
   });
-  p2pCopyJoinAnswerBtn.addEventListener('click', ()=>copyText(p2pJoinAnswerEl.value||""));
+  let p2pInviteTimer = null;
+  p2pJoinOfferEl.addEventListener('input', ()=>{
+    clearTimeout(p2pInviteTimer);
+    p2pInviteTimer = setTimeout(async ()=>{
+      const pkg = await p2pDecodeSignal(p2pJoinOfferEl.value);
+      if(pkg && pkg.desc && pkg.desc.type === 'offer'){
+        p2pJoinCreateAnswer().then(link => { if(link) showToast('Reply ready — send it to your host', 'ok'); });
+      }
+    }, 150);
+  });
+  p2pCopyJoinAnswerBtn.addEventListener('click', ()=>copyText(P2P.replyLink || p2pJoinAnswerEl.value || ""));
+  p2pShareJoinAnswerBtn.addEventListener('click', ()=>p2pShare(P2P.replyLink, 'My reply to your chess invite:'));
+
+  p2pModalCopyBtn.addEventListener('click', async ()=>{
+    const ok = await copyText(p2pModalCodeEl.value || "");
+    if(ok) p2pModalFootEl.textContent = (P2P.modalKind === 'join')
+      ? 'Copied — paste it into your chat with the host and keep this page open.'
+      : 'Copied — paste it into the “Friend’s reply” box of your game tab.';
+  });
+  p2pModalShareBtn.addEventListener('click', ()=>p2pShare(p2pModalCodeEl.value,
+    P2P.modalKind === 'join' ? 'My reply to your chess invite:' : 'Chess reply:'));
+  p2pModalCloseBtn.addEventListener('click', ()=>{
+    const wasJoin = P2P.modalKind === 'join';
+    p2pHideModal();
+    if(wasJoin) p2pPanelEl?.scrollIntoView({ behavior:'smooth', block:'start' });
+  });
+
+  // Host tab: accept a reply delivered by a reply-link tab of this same browser.
+  if(P2P_BC){
+    P2P_BC.addEventListener('message', async (ev)=>{
+      const m = ev.data;
+      if(!m || m.type !== 'reply') return;
+      if(P2P.role !== 'host' || !P2P.pc || P2P.pc.signalingState !== 'have-local-offer') return;
+      if(m.id && P2P.inviteId && m.id !== P2P.inviteId) return;  // another tab's invite
+      p2pHostAnswerEl.value = m.code;
+      const ok = await p2pHostUseAnswer(m.code, { quiet:true });
+      P2P_BC.postMessage({ type:'reply-ack', id: m.id || null, ok });
+    });
+  }
+  window.addEventListener('hashchange', ()=>{ p2pHandleLocationHash(); });
 
   const disconnectHandler = ()=>p2pClose("disconnect");
   p2pDisconnectBtn.addEventListener('click', disconnectHandler);
@@ -3885,6 +4390,8 @@
 
   // P2P init UI
   updateP2PUI();
+  // Opened from an invite or reply link?
+  p2pHandleLocationHash();
 })();
 
 </script>
